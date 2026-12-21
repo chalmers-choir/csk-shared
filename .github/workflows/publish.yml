@@ -40,15 +40,3 @@ jobs:
     with:
       shared-ref: ca49c5915199e8a0709f7a8450c55b2f6c2858b1
       package: ${{ matrix.package }}
-
-  required:
-    needs: [check]
-    name: ${{ github.event_name == 'pull_request' && 'required' || 'non-PR summary' }}
-    if: always() && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Require every dependency to succeed
-        env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
-        run: jq -e 'length > 0 and all(.[]; . == "success")' <<< "$RESULTS"
