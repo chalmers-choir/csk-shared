@@ -22,5 +22,5 @@ the package. Configure npm trusted publishing for GitHub Actions, organization
 chalmers-choir, repository csk-shared, workflow publish.yml, no environment.
 No npm token belongs in repository secrets.
 
-Applications pin exact npm versions. Renovate proposes updates for review.
+Applications pin exact npm versions. [Renovate support](https://github.com/chalmers-choir/csk-shared/issues/1) is planned.
 Library releases never trigger application releases or deployments.
