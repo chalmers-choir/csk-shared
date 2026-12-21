@@ -32,11 +32,11 @@ jobs:
       fail-fast: false
       matrix:
         package: [maintenance, release-notes]
-    uses: chalmers-choir/.github/.github/workflows/package-release.yml@511af50b986bb4039a1151899f469db0ac575c2b
+    uses: chalmers-choir/.github/.github/workflows/package-release.yml@e407473da74f1c47ee856001fa83034b7bdb0aa5
     permissions:
       contents: write
       pull-requests: write
       id-token: write
     with:
-      shared-ref: 511af50b986bb4039a1151899f469db0ac575c2b
+      shared-ref: e407473da74f1c47ee856001fa83034b7bdb0aa5
       package: ${{ matrix.package }}
