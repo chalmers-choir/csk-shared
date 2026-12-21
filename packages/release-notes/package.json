@@ -1,0 +1,28 @@
+{
+  "name": "@chalmers-choir/release-notes",
+  "version": "0.1.0",
+  "description": "CSK localized release announcements",
+  "type": "module",
+  "exports": "./index.ts",
+  "files": [
+    "index.ts",
+    "schema.json",
+    "cli.ts"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chalmers-choir/csk-shared.git",
+    "directory": "packages/release-notes"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "zod": "4.6.4",
+    "semver": "7.8.5",
+    "@types/semver": "^7"
+  },
+  "bin": {
+    "release-notes": "cli.ts"
+  }
+}
