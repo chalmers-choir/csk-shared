@@ -24,6 +24,7 @@ test("release PR policy uses Git trees and only requires new translations on new
 	}
 	try {
 		git("init", "-q");
+		const empty = git("write-tree");
 		mkdirSync(cwd + "/releases");
 		write("release-notes.config.json", {
 			directory: "./releases",
@@ -36,19 +37,33 @@ test("release PR policy uses Git trees and only requires new translations on new
 		writeFileSync(cwd + "/VERSION", "0.1.0");
 		git("add", ".");
 		const base = git("write-tree");
-		function check(skip = false) {
+		function run(from: string, skip = false) {
 			git("add", ".");
 			const args = [
 				process.execPath,
 				import.meta.dir + "/cli.ts",
 				"validate",
-				base,
+				from,
 				git("write-tree"),
 			];
 			if (skip) args.push("--skip");
-			return Bun.spawnSync(args, { cwd }).exitCode;
+			return Bun.spawnSync(args, { cwd });
+		}
+		function check(skip = false) {
+			return run(base, skip).exitCode;
 		}
 		expect(check()).toBe(0);
+		writeFileSync(cwd + "/VERSION", "0.2.0-beta.1");
+		expect(run(empty).exitCode).not.toBe(0);
+		expect(run(empty, true).stdout.toString()).toBe("");
+		note("0.2.0-beta.1", true);
+		const adoption = run(empty);
+		expect(adoption.exitCode).toBe(0);
+		expect(JSON.parse(adoption.stdout.toString()).version).toBe("0.2.0-beta.1");
+		note("0.2.0", true);
+		expect(run(empty, true).exitCode).not.toBe(0);
+		git("rm", "-q", "-f", "releases/v0.2.0.json", "releases/v0.2.0-beta.1.json");
+		writeFileSync(cwd + "/VERSION", "0.1.0");
 		note("0.1.0", true);
 		expect(check()).toBe(0);
 		writeFileSync(cwd + "/VERSION", "0.2.0");
