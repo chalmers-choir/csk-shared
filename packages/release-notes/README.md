@@ -17,6 +17,7 @@ and prerelease separately via testVisibility. Each result includes the selected 
 changes, date, version and prerelease flag. Apps load files, render and persist dismissal by version.
 
 Configure release-notes.config.json with directory, versionFile, locales, defaultLocale and optional
-requireExplicitSkip. Run `bunx @chalmers-choir/release-notes@0.1.0 validate BASE HEAD` with Git
+requireExplicitSkip. Run `bunx @chalmers-choir/release-notes@0.1.1 validate BASE HEAD` with Git
 revisions. Pass --skip only for an approved exemption. Historical files need the default language,
 new files require all configured languages and a matching version bump.
+When the base has no release-notes.config.json, new files older than VERSION count as history. Only the current announcement is printed and satisfies the bump requirement.
