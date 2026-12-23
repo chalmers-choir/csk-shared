@@ -11,6 +11,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.packages.outputs.names }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -22,16 +24,25 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
-      - run: bun run tsc
-      - run: bun test
-      - run: npm pack --workspaces --dry-run --ignore-scripts
+      - run: bun run lint
+      - run: bun run format:check
+      - run: bun run typecheck
+      - run: bun run test
+      - name: Install and run the packed archives
+        run: bun run test:package
+      - name: List the packages to release
+        id: packages
+        run: |
+          names=$(jq -cn '[inputs | select(.private != true) | input_filename | split("/")[1]]' packages/*/package.json)
+          test "$names" != "[]"
+          echo "names=$names" | tee -a "$GITHUB_OUTPUT"
 
   release:
     needs: check
     strategy:
       fail-fast: false
       matrix:
-        package: [maintenance, release-notes]
+        package: ${{ fromJSON(needs.check.outputs.packages) }}
     uses: chalmers-choir/.github/.github/workflows/package-release.yml@ca49c5915199e8a0709f7a8450c55b2f6c2858b1
     permissions:
       contents: write

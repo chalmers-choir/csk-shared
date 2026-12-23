@@ -1,0 +1,64 @@
+// Packs every package, installs the archives in an empty project outside the
+// workspace, then typechecks and runs each package's tests/consumer.ts there.
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import root from "../package.json";
+
+const workspace = join(import.meta.dir, "..");
+const project = mkdtempSync(join(tmpdir(), "csk-shared-consumer-"));
+const run = (command: string, ...args: string[]) =>
+  execFileSync(command, args, { cwd: project, stdio: "inherit" });
+
+try {
+  const dependencies: Record<string, string> = {};
+  const consumers: string[] = [];
+  const manifests = new Bun.Glob("packages/*/package.json");
+  for (const file of [...manifests.scanSync(workspace)].sort()) {
+    const directory = join(workspace, file, "..");
+    const manifest = await Bun.file(join(workspace, file)).json();
+    if (manifest.private) continue;
+    const consumer = join(directory, "tests/consumer.ts");
+    if (!existsSync(consumer))
+      throw Error("Add tests/consumer.ts to " + manifest.name);
+    // Pack like the release workflow, which publishes this archive.
+    const [archive] = JSON.parse(
+      execFileSync(
+        "npm",
+        ["pack", "--json", "--ignore-scripts", "--pack-destination", project],
+        { cwd: directory, encoding: "utf8" },
+      ),
+    );
+    console.log(archive.id);
+    for (const { path } of archive.files) console.log("  " + path);
+    dependencies[manifest.name] = "file:./" + archive.filename;
+    const name = manifest.name.split("/").at(-1) + ".ts";
+    cpSync(consumer, join(project, name));
+    consumers.push(name);
+  }
+
+  const { "@types/bun": types, typescript } = root.devDependencies;
+  writeFileSync(
+    join(project, "package.json"),
+    JSON.stringify({
+      private: true,
+      type: "module",
+      dependencies,
+      devDependencies: { "@types/bun": types, typescript },
+    }),
+  );
+  cpSync(join(workspace, "tsconfig.json"), join(project, "tsconfig.json"));
+  run("bun", "install");
+  run("bun", "run", "tsc");
+  for (const consumer of consumers) run("bun", consumer);
+  console.log("Installed and ran " + consumers.length + " packages");
+} finally {
+  rmSync(project, { recursive: true, force: true });
+}

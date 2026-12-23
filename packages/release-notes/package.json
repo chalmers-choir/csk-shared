@@ -3,11 +3,10 @@
   "version": "0.1.2",
   "description": "CSK localized release announcements",
   "type": "module",
-  "exports": "./index.ts",
+  "exports": "./src/index.ts",
   "files": [
-    "index.ts",
-    "schema.json",
-    "cli.ts"
+    "src",
+    "schema.json"
   ],
   "repository": {
     "type": "git",
@@ -23,6 +22,6 @@
     "@types/semver": "^7"
   },
   "bin": {
-    "release-notes": "cli.ts"
+    "release-notes": "src/cli.ts"
   }
 }

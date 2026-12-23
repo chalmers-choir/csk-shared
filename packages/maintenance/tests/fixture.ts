@@ -1,6 +1,11 @@
-import { maintenance } from "../src/index";
+import { maintenance, targetLabel } from "../src/index";
 
-process.exitCode = await maintenance("Example", "LOCAL", [
+const target = targetLabel(
+  process.env.TEST_ORIGIN ?? "http://localhost",
+  [],
+  "stage.example.org",
+);
+process.exitCode = await maintenance("Example", target, [
   {
     group: "Data",
     id: "change",
@@ -10,7 +15,8 @@ process.exitCode = await maintenance("Example", "LOCAL", [
       message: "Record",
       validate: (value) => (value === "42" ? undefined : "Invalid ID"),
     },
-    effect: "Apply change",
+    effect: "write",
+    change: "Apply change",
     run(value) {
       console.log("Applied", value);
       return 7;
@@ -20,6 +26,7 @@ process.exitCode = await maintenance("Example", "LOCAL", [
     group: "Data",
     id: "fail",
     label: "Check",
+    effect: "read",
     run() {
       throw new Error("private details");
     },
