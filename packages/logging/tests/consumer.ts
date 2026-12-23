@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { createLogger, withLogContext } from "@chalmers-choir/logging";
+import {
+  createLogger,
+  fetchWithRequestId,
+  withLogContext,
+} from "@chalmers-choir/logging";
 
 const lines: string[] = [];
 const log = createLogger({
@@ -19,5 +23,7 @@ const entry = JSON.parse(lines[0]!);
 assert.equal(entry.service, "consumer");
 assert.equal(entry.requestId, "r1");
 assert.equal(entry.err.message, "failed");
+
+assert.equal(typeof fetchWithRequestId, "function");
 
 createLogger({ service: "consumer" }).info("consumer.finished");
