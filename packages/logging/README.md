@@ -32,11 +32,13 @@ log.info("groups.listed", { memberCount: 42 });
 }
 ```
 
-The output is a single line. It is spread out here to be readable. For the same during development, pipe it through [pino-pretty](https://github.com/pinojs/pino-pretty):
+The output is a single line. It is spread out here to be readable. For readable output during development, add [pino-pretty](https://github.com/pinojs/pino-pretty) as a development dependency and pipe the server through it:
 
-```bash
-bun run dev | bunx pino-pretty
+```json
+"dev": "bun --watch src/main.ts | pino-pretty --colorize"
 ```
+
+Put the pipe in the server's own script. A script that runs several at once adds a prefix to each line, which `pino-pretty` can't read.
 
 ## Usage
 
@@ -81,7 +83,19 @@ const app = new Hono().use(requestLogger(log));
 
 Each answered request is logged as `request.completed` with its `method`, `route`, `status` and `durationMs`. `route` is the registered pattern, such as `/api/groups/:id`, because URLs can carry tokens. Successful `/api/health` requests and event streams are not logged.
 
-Everything logged while handling a request carries the same `requestId`. It is also available as `c.var.requestId` and returned in `X-Request-ID`. A request that arrives with that header keeps its ID if it is at most 64 letters, digits, `-` or `_`. Send the header along when calling another CSK application.
+Everything logged while handling a request carries the same `requestId`. It is also available as `c.var.requestId` and returned in `X-Request-ID`. A request that arrives with that header keeps its ID if it is at most 64 letters, digits, `-` or `_`.
+
+### Calling another CSK application
+
+Use `fetchWithRequestId` instead of `fetch`, so both applications log the same `requestId`:
+
+```typescript
+import { fetchWithRequestId } from "@chalmers-choir/logging";
+
+await fetchWithRequestId(new URL("/api/website/concerts", bookieUrl));
+```
+
+It sends the current request's ID as `X-Request-ID`. Outside a request it works like `fetch`. Use plain `fetch` for services outside CSK.
 
 ### Logging background work
 
