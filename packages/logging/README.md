@@ -1,0 +1,117 @@
+# @chalmers-choir/logging
+
+Writes a server application's logs to stdout as one JSON object per line, in the format every CSK application shares. The [application contract](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md) says what applications must log and what they must never log. The package runs on Bun and Node.js, not in browsers.
+
+## Installation
+
+```bash
+bun add --exact @chalmers-choir/logging
+```
+
+## Quick start
+
+Create the application's logger once:
+
+```typescript
+import { createLogger } from "@chalmers-choir/logging";
+
+export const log = createLogger({ service: "csk-example" });
+
+log.info("groups.listed", { memberCount: 42 });
+```
+
+```json
+{
+  "level": "info",
+  "time": "2026-12-20T10:30:00.000Z",
+  "service": "csk-example",
+  "environment": "production",
+  "version": "1.8.2",
+  "memberCount": 42,
+  "msg": "groups.listed"
+}
+```
+
+The output is a single line. It is spread out here to be readable. For the same during development, pipe it through [pino-pretty](https://github.com/pinojs/pino-pretty):
+
+```bash
+bun run dev | bunx pino-pretty
+```
+
+## Usage
+
+### Writing entries
+
+Keep `msg` constant and put values in fields, so entries can be found and counted:
+
+```typescript
+log.warn("delivery.retried", { deliveryId, attempts });
+```
+
+Log IDs and counts, never names, email addresses or credentials. A few common field names, such as `email`, `password` and `token`, are redacted in the entry and one level down. That catches mistakes, but not every one.
+
+### Logging errors
+
+Pass a caught error as `err`:
+
+```typescript
+log.error("delivery.failed", { deliveryId, err: error });
+```
+
+The entry holds the error's type, message, code, stack and causes. Database errors, and errors caused by one, are logged without their message, since it can repeat values from the query. The code still tells what went wrong.
+
+### Audit events
+
+```typescript
+log.audit("auth.signed_in", { method: "hub", actorId });
+```
+
+Use `audit` for security and money events. They are written at `info` with `"audit": true`, whatever `LOG_LEVEL` is.
+
+### Logging requests with Hono
+
+Mount `requestLogger` before all other middleware:
+
+```typescript
+import { requestLogger } from "@chalmers-choir/logging/hono";
+import { Hono } from "hono";
+
+const app = new Hono().use(requestLogger(log));
+```
+
+Each answered request is logged as `request.completed` with its `method`, `route`, `status` and `durationMs`. `route` is the registered pattern, such as `/api/groups/:id`, because URLs can carry tokens. Successful `/api/health` requests and event streams are not logged.
+
+Everything logged while handling a request carries the same `requestId`. It is also available as `c.var.requestId` and returned in `X-Request-ID`. A request that arrives with that header keeps its ID if it is at most 64 letters, digits, `-` or `_`. Send the header along when calling another CSK application.
+
+### Logging background work
+
+Give work outside a request its own ID:
+
+```typescript
+import { withLogContext } from "@chalmers-choir/logging";
+
+await withLogContext({ requestId: crypto.randomUUID() }, () => cleanReceipts());
+```
+
+### Testing
+
+Pass `write` to receive the lines, and `env` to be independent of the environment:
+
+```typescript
+const lines: string[] = [];
+const log = createLogger({
+  service: "test",
+  env: {},
+  write: (line) => lines.push(line),
+});
+```
+
+## Configuration
+
+| Variable      | Default                                         | Purpose                                                                        |
+| ------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ |
+| `LOG_LEVEL`   | `debug` in development and staging, else `info` | Least severe level written: `trace`, `debug`, `info`, `warn`, `error`, `fatal` |
+| `ENVIRONMENT` | Left out                                        | Logged as `environment`                                                        |
+| `APP_VERSION` | `dev`                                           | Logged as `version`                                                            |
+
+An unknown `LOG_LEVEL` stops the application at startup.

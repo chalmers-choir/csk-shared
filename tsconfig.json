@@ -3,7 +3,9 @@
     "strict": true,
     "noEmit": true,
     "module": "Preserve",
-    "target": "ESNext",
+    // Applications compile the published source with their own settings. These are the oldest.
+    "target": "ES2017",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["bun"],
     "skipLibCheck": true
   }
