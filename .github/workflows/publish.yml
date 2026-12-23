@@ -30,6 +30,7 @@ jobs:
       - run: bun run test
       - name: Install and run the packed archives
         run: bun run test:package
+      - run: bun audit
       - name: List the packages to release
         id: packages
         run: |

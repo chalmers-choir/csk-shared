@@ -23,6 +23,7 @@ bun run format
 bun run typecheck
 bun run test
 bun run test:package
+bun audit
 ```
 
 `test:package` installs the packed archives in an empty project and runs each package's `tests/consumer.ts` against them. It needs network access. CI runs all of these checks, with `format:check` in place of `format`.
