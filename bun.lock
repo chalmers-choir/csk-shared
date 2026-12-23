@@ -13,14 +13,14 @@
     },
     "packages/maintenance": {
       "name": "@chalmers-choir/maintenance",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@clack/prompts": "1.9.0",
       },
     },
     "packages/release-notes": {
       "name": "@chalmers-choir/release-notes",
-      "version": "0.1.2",
+      "version": "0.2.0",
       "bin": {
         "release-notes": "src/cli.ts",
       },
