@@ -62,6 +62,18 @@ log.error("delivery.failed", { deliveryId, err: error });
 
 The entry holds the error's type, message, code, stack and causes. Database errors, and errors caused by one, are logged without their message, since it can repeat values from the query. The code still tells what went wrong.
 
+### Logging crashes
+
+Call `logCrashes` once, first thing when the server or job starts:
+
+```typescript
+import { logCrashes } from "@chalmers-choir/logging";
+
+logCrashes(log);
+```
+
+An error that nothing caught is then logged as `app.crashed`, at `fatal`, and the process exits with code 1. Without it, the runtime prints the whole error outside the log format, with every object attached to it, which can include connection details. Don't use it in Next.js, which keeps its server running after such an error. Log those from `instrumentation.ts` instead.
+
 ### Audit events
 
 ```typescript
