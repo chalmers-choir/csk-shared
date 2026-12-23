@@ -33,7 +33,7 @@ export function serializeError(error: unknown, depth = 0): LoggedError {
   // The stack starts with the message, which may span lines, so only the frames after it are kept.
   const stack = error.stack
     ?.replace(error.message, "")
-    .match(/^\s+at .*/ms)?.[0]
+    .match(/^\s+at [\s\S]*/m)?.[0]
     .trim();
   return {
     type: error.constructor.name || error.name,

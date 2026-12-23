@@ -36,7 +36,8 @@ export function requestLogger(
         // The registered pattern, never the URL: paths and query strings can carry tokens.
         // Middleware patterns end in *, so they only count when nothing more specific matched.
         route: (
-          routes.findLast(({ path }) => !path.endsWith("*")) ?? routes.at(-1)
+          routes.filter(({ path }) => !path.endsWith("*")).at(-1) ??
+          routes.at(-1)
         )?.path,
         status,
         durationMs: Math.round(performance.now() - start),
