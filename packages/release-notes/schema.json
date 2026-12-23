@@ -39,26 +39,17 @@
                   "pattern": "\\S"
                 }
               },
-              "required": [
-                "title",
-                "description"
-              ],
+              "required": ["title", "description"],
               "additionalProperties": false
             }
           }
         },
-        "required": [
-          "summary",
-          "changes"
-        ],
+        "required": ["summary", "changes"],
         "additionalProperties": false
-      }
+      },
+      "minProperties": 1
     }
   },
-  "required": [
-    "version",
-    "date",
-    "locales"
-  ],
+  "required": ["version", "date", "locales"],
   "additionalProperties": false
 }

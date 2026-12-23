@@ -1,22 +1,49 @@
-# CSK shared packages
+# CSK Shared
 
-* [Maintenance](packages/maintenance) provides interactive and scripted CLI tools for Bun.
-* [Release notes](packages/release-notes) validates and filters localized announcements.
+Reusable TypeScript packages for Chalmers Sångkör applications.
 
-Run `bun install --frozen-lockfile`, `bun run tsc` and `bun test` at the workspace root.
-Register new packages in the publish.yml matrix. Bump only the intended package versions,
-refresh bun.lock and review the release preview. Follow the
-[package release guide](https://github.com/chalmers-choir/.github/blob/main/docs/releasing-packages.md)
-for trusted publishing, initial setup and recovery. Consumers pin explicit npm versions.
+## Available packages
 
-## npm publisher identity
+### [Maintenance](packages/maintenance)
 
-Both packages authorize GitHub Actions from `chalmers-choir/csk-shared`,
-workflow `publish.yml`, without an environment. Keep this filename stable.
-Changing it requires updating each npm trusted publisher. The job uses GitHub
-OIDC on a hosted runner after merge. Keep `id-token: write` on the reusable
-workflow call and its publication job. No npm credentials belong in this repository.
+Interactive and scripted maintenance commands for Bun applications.
 
-Verify a release by comparing `npm view @chalmers-choir/release-notes@VERSION dist.integrity`
-with the npm pack output for the tag. Rerun the failed job to finish a missing
-GitHub Release. See the package release guide above for setup and recovery.
+### [Release notes](packages/release-notes)
+
+Localized, version-aware application announcements.
+
+Each package README covers installation, a working example and the API.
+
+## Developing packages
+
+```bash
+bun install
+bun run lint
+bun run format
+bun run typecheck
+bun run test
+bun run test:package
+```
+
+`test:package` installs the packed archives in an empty project and runs each package's `tests/consumer.ts` against them. It needs network access. CI runs all of these checks, with `format:check` in place of `format`.
+
+### Package structure
+
+```plaintext
+packages/<name>/
+├── src/            Published source, exported from src/index.ts
+├── tests/          Tests, fixtures and consumer.ts
+├── README.md
+└── package.json
+```
+
+- Name the package `@chalmers-choir/<name>`, matching its directory.
+- List the published files in `files`. Keep public paths and exports stable.
+- Keep tool configuration at the workspace root until a package needs an override.
+- Start each README with the package's purpose, then use Installation, Quick start, Usage, Configuration and Reference where they apply.
+
+## Publishing packages
+
+Follow the organization-wide [package release guide](https://github.com/chalmers-choir/.github/blob/main/docs/releasing-packages.md). [GitHub Releases](https://github.com/chalmers-choir/csk-shared/releases) hold the release history.
+
+`publish.yml` includes every workspace package that is not marked `private`. npm trusts that workflow filename, so renaming it requires updating the trusted publisher of every package.
