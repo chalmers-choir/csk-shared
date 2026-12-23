@@ -1,6 +1,6 @@
 {
   "name": "@chalmers-choir/release-notes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "CSK localized release announcements",
   "type": "module",
   "exports": "./index.ts",
@@ -18,8 +18,8 @@
     "access": "public"
   },
   "dependencies": {
-    "zod": "4.6.4",
-    "semver": "7.8.5",
+    "zod": "4.6.7",
+    "semver": "7.8.6",
     "@types/semver": "^7"
   },
   "bin": {
