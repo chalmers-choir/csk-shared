@@ -20,6 +20,7 @@ function setup(healthy = true) {
     .get("/api/failure", () => {
       throw new Error("failed");
     })
+    .all("/api/auth/*", (c) => c.text("ok"))
     .get("/api/events", (c) =>
       c.body("", 200, { "Content-Type": "text/event-stream" }),
     );
@@ -49,15 +50,17 @@ test("logs the route pattern and shares the request ID", async () => {
   expect(JSON.stringify(entries())).not.toContain("secret");
 });
 
-test("logs failed and unmatched requests", async () => {
+test("logs failed, wildcard and unmatched requests", async () => {
   const { app, entries } = setup();
   const response = await app.request("/api/failure");
+  await app.request("/api/auth/callback?code=secret");
   await app.request("/elsewhere");
   expect(response.headers.get("X-Request-ID")).toBe(entries()[0].requestId);
   expect(entries()).toEqual([
     expect.objectContaining({ msg: "request.failed" }),
     expect.objectContaining({ route: "/api/failure", status: 500 }),
-    expect.objectContaining({ route: "unmatched", status: 404 }),
+    expect.objectContaining({ route: "/api/auth/*", status: 200 }),
+    expect.objectContaining({ route: "/*", status: 404 }),
   ]);
 });
 

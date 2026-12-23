@@ -30,12 +30,14 @@ export function requestLogger(
       // A stream's duration would only measure how long the client stayed.
       if (c.res.headers.get("Content-Type")?.startsWith("text/event-stream"))
         return;
+      const routes = matchedRoutes(c);
       logger.info("request.completed", {
         method: c.req.method,
         // The registered pattern, never the URL: paths and query strings can carry tokens.
-        route:
-          matchedRoutes(c).findLast(({ path }) => !path.endsWith("*"))?.path ??
-          "unmatched",
+        // Middleware patterns end in *, so they only count when nothing more specific matched.
+        route: (
+          routes.findLast(({ path }) => !path.endsWith("*")) ?? routes.at(-1)
+        )?.path,
         status,
         durationMs: Math.round(performance.now() - start),
       });
