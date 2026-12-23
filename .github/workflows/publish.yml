@@ -44,11 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         package: ${{ fromJSON(needs.check.outputs.packages) }}
-    uses: chalmers-choir/.github/.github/workflows/package-release.yml@ca49c5915199e8a0709f7a8450c55b2f6c2858b1
+    uses: chalmers-choir/.github/.github/workflows/package-release.yml@cc33d689908cad9e18201ba938cc7c97136231de # v2.0.1
     permissions:
       contents: write
       pull-requests: write
       id-token: write
     with:
-      shared-ref: ca49c5915199e8a0709f7a8450c55b2f6c2858b1
       package: ${{ matrix.package }}
