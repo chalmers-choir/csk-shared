@@ -3,6 +3,7 @@ import { currentLogContext } from "./context";
 import { serializeError } from "./error";
 
 export { withLogContext } from "./context";
+export { logCrashes } from "./crash";
 export { fetchWithRequestId } from "./fetch";
 
 type Reserved =

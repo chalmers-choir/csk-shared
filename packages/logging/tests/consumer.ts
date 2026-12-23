@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   createLogger,
   fetchWithRequestId,
+  logCrashes,
   withLogContext,
 } from "@chalmers-choir/logging";
 
@@ -25,5 +26,6 @@ assert.equal(entry.requestId, "r1");
 assert.equal(entry.err.message, "failed");
 
 assert.equal(typeof fetchWithRequestId, "function");
+assert.equal(typeof logCrashes, "function");
 
 createLogger({ service: "consumer" }).info("consumer.finished");
