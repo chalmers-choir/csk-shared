@@ -1,9 +1,12 @@
 {
   "name": "@chalmers-choir/maintenance",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Interactive and scripted maintenance CLI for Bun applications",
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./checks": "./src/checks.ts"
+  },
   "files": [
     "src"
   ],

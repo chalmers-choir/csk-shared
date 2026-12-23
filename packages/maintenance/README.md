@@ -122,6 +122,38 @@ process.exitCode = await maintenance("My application", target, commands, {
 
 `onError` receives the original error. Remove sensitive details before logging it.
 
+### Checking features
+
+`@chalmers-choir/maintenance/checks` tests whether the features an application depends on work. Use the same checks in a maintenance command and in the running application:
+
+```typescript
+import {
+  answers,
+  reportChecks,
+  runChecks,
+  type Check,
+} from "@chalmers-choir/maintenance/checks";
+
+const checks: Check[] = [
+  { feature: "database", run: () => database.execute("select 1") },
+  { feature: "website", run: answers("https://example.com/api/health") },
+  // Without `run`, the feature is reported as turned off.
+  { feature: "email", run: mailer && (() => mailer.verify()) },
+];
+
+// Once, in a command:
+const results = await runChecks(checks);
+
+// Every 5 minutes, in the application:
+const stop = reportChecks(checks, (result) =>
+  log.info("feature.checked", result),
+);
+```
+
+A result has the `feature`, its `state` (`ok`, `failed` or `off`) and `durationMs`. A failure also has a `reason`: `timeout`, the error's code, such as `ECONNREFUSED`, or `error`. Error messages are left out, because they can contain credentials. Throw `new CheckError("keys_differ")` to give your own reason.
+
+Checks run side by side, each for at most `timeoutMs`. They must not change anything or send messages. Set `reuseMs` on one that shouldn't run every round, such as signing in to a mail server. Then `reportChecks` repeats a successful result for that long.
+
 ### Testing commands
 
 Pass `args` to run a command without changing `process.argv`:

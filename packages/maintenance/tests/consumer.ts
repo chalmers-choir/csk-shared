@@ -4,6 +4,7 @@ import {
   targetLabel,
   type Command,
 } from "@chalmers-choir/maintenance";
+import { runChecks } from "@chalmers-choir/maintenance/checks";
 
 const calls: string[] = [];
 const commands: Command[] = [
@@ -31,3 +32,6 @@ assert.equal(await run("status"), 0);
 assert.equal(await run("cache", "clear"), 2);
 assert.equal(await run("cache", "clear", "--yes"), 0);
 assert.deepEqual(calls, ["status", "cache clear"]);
+assert.deepEqual(await runChecks([{ feature: "email" }]), [
+  { feature: "email", state: "off" },
+]);
