@@ -4,6 +4,10 @@ Reusable TypeScript packages for Chalmers Sångkör applications.
 
 ## Available packages
 
+### [Logging](packages/logging)
+
+Structured JSON logs in the format shared by every server application.
+
 ### [Maintenance](packages/maintenance)
 
 Interactive and scripted maintenance commands for Bun applications.
