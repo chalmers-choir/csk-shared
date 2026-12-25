@@ -32,6 +32,31 @@ bun audit
 
 `test:package` installs the packed archives in an empty project and runs each package's `tests/consumer.ts` against them. It needs network access. CI runs all of these checks, with `format:check` in place of `format`.
 
+### Try a change in an application
+
+Before you publish, install your version of a package in an application on your computer. Pack it from the
+root of this repository, here with `logging`:
+
+```bash
+cd packages/logging
+bun pm pack --destination /tmp/csk-packages
+```
+
+Then add the archive in the application's workspace that uses the package, such as `apps/api`, and start the
+application:
+
+```bash
+bun add /tmp/csk-packages/chalmers-choir-logging-*.tgz
+```
+
+After another change, pack and add it again. `bun add` writes the path of the archive to `package.json` and
+`bun.lock`, so don't commit them. To go back to the published version:
+
+```bash
+git restore package.json ../../bun.lock
+bun install
+```
+
 ### Package structure
 
 ```plaintext
