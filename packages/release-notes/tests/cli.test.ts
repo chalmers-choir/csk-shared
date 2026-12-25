@@ -1,7 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+
+// These tests start Git and the CLI many times, which can take more than Bun's 5 seconds.
+setDefaultTimeout(30_000);
 
 test("release PR policy uses Git trees and only requires new translations on new announcements", () => {
   const cwd = mkdtempSync(tmpdir() + "/announcement-");
