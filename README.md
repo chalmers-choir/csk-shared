@@ -16,6 +16,10 @@ Interactive and scripted maintenance commands for Bun applications.
 
 Localized, version-aware application announcements.
 
+### [Storage](packages/storage)
+
+Private Garage object access for Bun servers.
+
 Each package README covers installation, a working example and the API.
 
 ## Developing packages

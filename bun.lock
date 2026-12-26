@@ -46,6 +46,10 @@
         "zod": "4.6.7",
       },
     },
+    "packages/storage": {
+      "name": "@chalmers-choir/storage",
+      "version": "0.1.0",
+    },
   },
   "packages": {
     "@chalmers-choir/logging": ["@chalmers-choir/logging@workspace:packages/logging"],
@@ -53,6 +57,8 @@
     "@chalmers-choir/maintenance": ["@chalmers-choir/maintenance@workspace:packages/maintenance"],
 
     "@chalmers-choir/release-notes": ["@chalmers-choir/release-notes@workspace:packages/release-notes"],
+
+    "@chalmers-choir/storage": ["@chalmers-choir/storage@workspace:packages/storage"],
 
     "@clack/core": ["@clack/core@1.6.0", "", { "dependencies": { "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA=="],
 
