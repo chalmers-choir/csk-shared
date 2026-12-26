@@ -4,6 +4,10 @@ Reusable TypeScript packages for Chalmers Sångkör applications.
 
 ## Available packages
 
+### [Auth](packages/auth)
+
+Hub sign-in, session cookies and back-channel logout verification for applications.
+
 ### [Logging](packages/logging)
 
 Structured JSON logs in the format shared by every server application.
