@@ -1,0 +1,24 @@
+{
+  "name": "@chalmers-choir/auth",
+  "version": "0.1.0",
+  "description": "Shared CSK Hub OIDC sign-in and session primitives",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chalmers-choir/csk-shared.git",
+    "directory": "packages/auth"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "openid-client": "6.9.1",
+    "jose": "6.3.1"
+  }
+}
