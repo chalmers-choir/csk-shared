@@ -1,6 +1,6 @@
 {
   "name": "@chalmers-choir/auth",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shared CSK Hub OIDC sign-in and session primitives",
   "type": "module",
   "exports": {

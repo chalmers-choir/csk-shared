@@ -58,6 +58,7 @@ export function createAuthCookies(
     )
       return undefined;
     const [payload, mac] = parts;
+    if (!payload || !mac) return undefined;
     const expected = signature(purpose, payload);
     const supplied = Buffer.from(mac, "base64url");
     if (
@@ -106,7 +107,7 @@ export function createAuthCookies(
           ?.split(";")
           .map((part) => part.trim())
           .filter((part) => part.startsWith(prefix)) ?? [];
-      return values.length === 1 ? values[0].slice(prefix.length) : undefined;
+      return values.length === 1 ? values[0]?.slice(prefix.length) : undefined;
     },
   };
 }

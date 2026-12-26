@@ -3,6 +3,7 @@ import {
   jwtVerify,
   customFetch,
   type JWTVerifyGetKey,
+  type FetchImplementation,
 } from "jose";
 import type { HubConfig } from "./config";
 
@@ -88,7 +89,7 @@ export function remoteLogoutVerifier(
   settings: Pick<HubConfig, "expectedIssuer" | "clientId">,
   jwksUri: string,
   algorithms: string[],
-  fetchHub: typeof fetch = fetch,
+  fetchHub: FetchImplementation = fetch,
 ) {
   const url = new URL(jwksUri);
   if (url.protocol !== "https:" || url.username || url.password || url.hash)
