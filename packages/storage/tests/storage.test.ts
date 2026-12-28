@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { storageConfig, memoryStorage } from "../src";
+import { applicationStorage, storageConfig, memoryStorage } from "../src";
 const config = {
   S3_ENDPOINT: "http://localhost:3900",
   S3_REGION: "garage",
@@ -32,4 +32,30 @@ test("memory copies bytes and rejects bucket overrides", async () => {
   });
   await api.delete("x");
   await expect(api.read("x")).rejects.toMatchObject({ kind: "missing" });
+});
+
+test("binds the expected application bucket and deployment at startup", () => {
+  for (const [tier, prefix] of [
+    ["development", "dev-"],
+    ["staging", "staging-"],
+    ["production", ""],
+  ]) {
+    const env = {
+      ...config,
+      ENVIRONMENT: tier,
+      S3_ENDPOINT: "https://" + prefix + "s3.chalmerssangkor.se:443/",
+    };
+    expect(applicationStorage("files", env).inventory).toBeFunction();
+    expect(() => applicationStorage("other", env)).toThrow("S3_BUCKET");
+    for (const invalid of [
+      { ENVIRONMENT: "unknown" },
+      { S3_REGION: "other" },
+      { S3_ENDPOINT: config.S3_ENDPOINT },
+      { S3_SECRET_ACCESS_KEY: "" },
+      { ENVIRONMENT: tier === "production" ? "staging" : "production" },
+    ])
+      expect(() =>
+        applicationStorage("files", { ...env, ...invalid }),
+      ).toThrow();
+  }
 });

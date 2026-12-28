@@ -22,7 +22,7 @@ Localized, version-aware application announcements.
 
 ### [Storage](packages/storage)
 
-Private Garage object access for Bun servers.
+Private Garage objects and optional file attachments for Drizzle applications.
 
 Each package README covers installation, a working example and the API.
 
