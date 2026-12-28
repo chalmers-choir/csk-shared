@@ -92,6 +92,9 @@ function key(value: string) {
     throw new StorageError("invalid");
   return value;
 }
+function nextPage(next?: string) {
+  return next ? { next } : {};
+}
 function pageSize(limit: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
     throw new StorageError("invalid");
@@ -130,7 +133,7 @@ export function storage(env: Env): Storage & Inventory {
     client.list({
       prefix,
       maxKeys: pageSize(limit),
-      continuationToken: cursor,
+      ...(cursor ? { continuationToken: cursor } : {}),
     });
   return {
     inventory: (prefix, limit = 100, cursor) =>
@@ -143,7 +146,7 @@ export function storage(env: Env): Storage & Inventory {
             return { key, size, lastModified };
           },
         );
-        return { items, next: result.nextContinuationToken };
+        return { items, ...nextPage(result.nextContinuationToken) };
       }),
     write: (name, bytes, type) =>
       safe(async () => {
@@ -185,7 +188,7 @@ export function storage(env: Env): Storage & Inventory {
           keys: (result.contents ?? []).flatMap((item) =>
             item.key ? [item.key] : [],
           ),
-          next: result.nextContinuationToken,
+          ...nextPage(result.nextContinuationToken),
         };
       }),
     ready: () =>
@@ -225,7 +228,7 @@ export function memoryStorage(): Storage {
       const page = keys.slice(0, pageSize(limit));
       return {
         keys: page,
-        next: keys.length > limit ? page.at(-1) : undefined,
+        ...nextPage(keys.length > limit ? page.at(-1) : undefined),
       };
     },
     async ready() {},

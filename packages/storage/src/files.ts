@@ -89,11 +89,11 @@ export function fileStorage(
 
   async function read(id: string) {
     const [file] = await db
-      .select({ digest: storedFiles.digest })
+      .select({ id: storedFiles.id, digest: storedFiles.digest })
       .from(storedFiles)
       .where(eq(storedFiles.liveId, id));
     if (!file) throw new StorageError("missing");
-    const bytes = await objects.read(key(id));
+    const bytes = await objects.read(key(file.id));
     if (digest(bytes) !== file.digest) throw new StorageError("invalid");
     return bytes;
   }
