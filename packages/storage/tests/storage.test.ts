@@ -59,3 +59,134 @@ test("binds the expected application bucket and deployment at startup", () => {
       ).toThrow();
   }
 });
+
+test("optionally omits local settings, but rejects partial or unsafe bindings", () => {
+  const options = { local: "optional" } as const;
+  const env = {
+    ENVIRONMENT: "development",
+    APP_ORIGIN: "http://localhost:3000",
+  };
+  expect(applicationStorage("bookie", env, options)).toBeUndefined();
+  expect(() =>
+    applicationStorage("bookie", { ...env, NODE_ENV: "production" }, options),
+  ).toThrow("S3_ENDPOINT");
+  expect(
+    applicationStorage("bookie", { ...env, S3_BUCKET: "" }, options),
+  ).toBeUndefined();
+  for (const name of Object.keys(config))
+    expect(() =>
+      applicationStorage("bookie", { ...env, [name]: "configured" }, options),
+    ).toThrow();
+  expect(() =>
+    applicationStorage("bookie", env, { local: "required" }),
+  ).toThrow("S3_ENDPOINT");
+
+  const local = { ...env, ...config, S3_BUCKET: "bookie-local" };
+  expect(
+    applicationStorage("bookie", local, options)?.inventory,
+  ).toBeFunction();
+  for (const invalid of [
+    { S3_BUCKET: "bookie" },
+    { S3_BUCKET: "other-local" },
+    { S3_REGION: "other" },
+    { S3_ENDPOINT: "http://example.test:3900" },
+    { S3_ENDPOINT: "https://dev-s3.chalmerssangkor.se" },
+    { S3_SECRET_ACCESS_KEY: "" },
+  ])
+    expect(() =>
+      applicationStorage("bookie", { ...local, ...invalid }, options),
+    ).toThrow();
+});
+
+test("local Compose and fixture buckets are available only to an isolated local application", () => {
+  const options = { local: "required", publicHost: "portal" } as const;
+  const env = {
+    ...config,
+    ENVIRONMENT: "test",
+    APP_ORIGIN: "http://localhost:3000",
+    S3_BUCKET: "fixture-example",
+  };
+  expect(applicationStorage("csk-hub", env, options).inventory).toBeFunction();
+  expect(
+    applicationStorage(
+      "csk-hub",
+      { ...env, S3_ENDPOINT: "http://[::1]:3900" },
+      options,
+    ).inventory,
+  ).toBeFunction();
+  const compose = {
+    ...env,
+    NODE_ENV: "production",
+    ENVIRONMENT: "development",
+    S3_BUCKET: "csk-hub-local",
+    S3_ENDPOINT: "http://garage:3900",
+  };
+  expect(
+    applicationStorage("csk-hub", compose, options).inventory,
+  ).toBeFunction();
+  expect(() =>
+    applicationStorage(
+      "csk-hub",
+      { ...compose, APP_ORIGIN: "https://dev-portal.chalmerssangkor.se" },
+      options,
+    ),
+  ).toThrow();
+  expect(() =>
+    applicationStorage(
+      "csk-hub",
+      { ...compose, APP_ORIGIN: undefined },
+      options,
+    ),
+  ).toThrow();
+  expect(() =>
+    applicationStorage(
+      "csk-hub",
+      { ...compose, ENVIRONMENT: "production" },
+      options,
+    ),
+  ).toThrow();
+});
+
+test("deployed bindings stay strict even when local storage is optional", () => {
+  const options = { local: "optional", publicHost: "portal" } as const;
+  for (const [tier, prefix] of [
+    ["development", "dev-"],
+    ["staging", "staging-"],
+    ["production", ""],
+  ]) {
+    const env = {
+      ENVIRONMENT: tier,
+      NODE_ENV: "production",
+      APP_ORIGIN: "https://" + prefix + "portal.chalmerssangkor.se",
+    };
+    expect(() => applicationStorage("csk-hub", env, options)).toThrow(
+      "S3_ENDPOINT",
+    );
+    const deployed = {
+      ...env,
+      ...config,
+      S3_ENDPOINT: "https://" + prefix + "s3.chalmerssangkor.se",
+      S3_BUCKET: "csk-hub",
+    };
+    expect(
+      applicationStorage("csk-hub", deployed, options)?.inventory,
+    ).toBeFunction();
+    for (const invalid of [
+      { APP_ORIGIN: "https://other.chalmerssangkor.se" },
+      { S3_BUCKET: "fixture-foo" },
+      { S3_ENDPOINT: config.S3_ENDPOINT },
+      { S3_REGION: "other" },
+      { S3_ACCESS_KEY_ID: "" },
+    ])
+      expect(() =>
+        applicationStorage("csk-hub", { ...deployed, ...invalid }, options),
+      ).toThrow();
+  }
+  expect(() =>
+    applicationStorage(
+      "csk-hub",
+      { NODE_ENV: "production", ENVIRONMENT: "development" },
+      { local: "optional" },
+    ),
+  ).toThrow("S3_ENDPOINT");
+});

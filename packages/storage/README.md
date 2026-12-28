@@ -96,8 +96,25 @@ establish full integrity. Keep database health separate.
 Deployment supplies ENVIRONMENT (development, staging or production), S3_ENDPOINT, S3_REGION,
 S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY. The startup helper validates the environment's
 HTTPS endpoint, Garage region and application bucket. Pass an explicit environment as its second
-argument in tests. For isolated local fixtures use `storage(env)` with explicit settings or inject
-`memoryStorage()` in unit tests. Existing callers of `storage(env)` still validate their own bindings.
+argument in tests. Applications can opt into isolated local Garage without duplicating the environment checks:
+
+```ts
+const objects = applicationStorage("csk-bookie", process.env, {
+  local: "optional",
+});
+```
+
+Use `local: "required"` when the local feature needs storage to run. Only local development or
+test environments may use an HTTP loopback endpoint, with an `<app>-local` or `fixture-*` bucket
+and the Garage region. A local Compose stack can use `http://garage:3900` with a loopback
+`APP_ORIGIN`. Deployed environments always require all five S3 settings and their exact HTTPS
+Garage host and application bucket. When needed, pass `publicHost` (for example `"portal"` for
+Hub) to also validate the deployed application origin's hostname.
+
+Optional local storage is disabled only in non-production builds when all five settings are empty or absent. Partial,
+incorrect or cross-environment settings fail at startup. With no third argument,
+`applicationStorage` retains its strict deployed-only behavior. Low-level `storage(env)` remains
+available for explicitly configured fixtures; inject `memoryStorage()` in unit tests.
 
 ## Object client
 

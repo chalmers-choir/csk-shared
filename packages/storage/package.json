@@ -1,6 +1,6 @@
 {
   "name": "@chalmers-choir/storage",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Private Garage object storage for Bun servers",
   "type": "module",
   "exports": {
