@@ -1,33 +1,113 @@
 # Garage storage for Bun servers
 
-Install with `bun add @chalmers-choir/storage` after publication. Validate the deployment's
-expected endpoint and bucket before constructing the client. Supply S3_ENDPOINT, S3_REGION,
-S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY explicitly. Use HTTPS outside local tests.
+Use the object client for streams or immutable archives. For small, bounded files attached to
+database records, the optional files module handles verification, replacement and delayed removal.
+
+## Installation
+
+```sh
+bun add --exact @chalmers-choir/storage
+```
+
+## Quick start
+
+Create the client once in the server's startup code. Pass only the operations a feature needs.
 
 ```ts
-import { storage, StorageError } from "@chalmers-choir/storage";
-const objects = storage(process.env);
-await objects.ready(); // list one, without writing
+import { applicationStorage, type Inventory } from "@chalmers-choir/storage";
 
-async function download(key: string) {
-  try {
-    return new Response(await objects.stream(key));
-  } catch (error) {
-    if (error instanceof StorageError && error.kind === "missing")
-      return new Response(null, { status: 404 });
-    throw error;
-  }
+const objects = applicationStorage("klokkylen");
+await objects.ready();
+
+async function firstPage(viewer: Inventory) {
+  return viewer.inventory("files/", 50);
 }
 ```
 
-Authorize before calling, then set response headers and caching in the application. Streams forward
-cancellation. Failures after headers terminate the stream. Use read only for bounded objects.
-Pass validated bytes and MIME type to write. Bun may use multipart uploads. An interrupted write
-may leave parts or a completed object. Record intent, verify bytes before publishing, and reconcile
-before deleting. ETags are opaque. Keep metadata in PostgreSQL. Pass list's next token back as
-the third argument with the same prefix and page size. Inject memoryStorage() for unit tests.
+Inventory returns keys, byte sizes, last-modified timestamps and an optional next cursor. Pass
+the cursor as the third argument with the same prefix and page size. It lists metadata without
+downloading files. Treat keys as private. A TypeScript interface alone does not restrict a key's
+permissions. Keep credentials server-side and use scoped grants. Only the app knows which files
+are still in use.
+
+## Attach small files with Drizzle
+
+Use Drizzle ORM with postgres.js (tested with Drizzle 1.0.0-rc.6 and postgres 4.3.0).
+Export the shared table from your application's Drizzle schema and generate a normal migration.
+Reserve the files/ prefix for this module. Use the default PostgreSQL search path.
+
+```ts
+import { pgTable, uuid } from "drizzle-orm/pg-core";
+import { storedFiles } from "@chalmers-choir/storage/files";
+
+export { storedFiles };
+export const receipt = pgTable("receipt", {
+  id: uuid("id").primaryKey(),
+  fileId: uuid("file_id").references(() => storedFiles.liveId),
+});
+```
+
+Reference **liveId** with the default immediate foreign key. It equals the file ID while the file
+is live and becomes null on retirement. PostgreSQL rejects retirement while any reference remains.
+Keep those constraints in place. Changing the table directly bypasses the lifecycle.
+
+```ts
+import { fileStorage } from "@chalmers-choir/storage/files";
+import { eq } from "drizzle-orm";
+
+const files = fileStorage(db, objects, { retentionDays: 90 });
+
+// Authorize first, limit the body and decode the image before calling save.
+await files.save(bytes, "image/png", async (tx, fileId) => {
+  const [current] = await tx
+    .select()
+    .from(receipt)
+    .where(eq(receipt.id, receiptId))
+    .for("update");
+  if (!current || current.fileId !== expectedFileId)
+    throw Error("Receipt changed");
+  // Recheck permission here if it can change during upload.
+  await tx.update(receipt).set({ fileId }).where(eq(receipt.id, receiptId));
+  if (current.fileId) await files.retire(tx, current.fileId);
+});
+```
+
+The callback runs after a single private write and a verified readback. It must attach the ID
+or throw. Its transaction rolls back on failure. Reconcile the domain record after an uncertain
+commit before retrying. Failed uploads have a one-day cleanup deadline. Bound request and storage
+timeouts well below one day. Files are buffered in memory. After authorizing against the domain
+record, use `files.read(fileId)` to verify and return the bytes. The app sets response headers.
+
+For removal, clear the reference and call `files.retire(tx, fileId)` in the same transaction.
+Choose retention to cover the application's paired backup and restore window. Use one owner per file,
+or retire only after removing its last reference.
+
+### Maintenance
+
+Schedule `files.cleanup()` using the application's existing scheduler. An hourly run is a reasonable
+start for small volumes. Each call claims at most 25 due files and returns deleted and failed counts.
+Failures become eligible again in an hour. Record failures and run more frequently if work builds up.
+The package starts no timers. Register `files.check` as a read-only storage feature check. It checks
+bucket access, cleanup overdue by a day and up to five live objects in rotation. A sample cannot
+establish full integrity. Keep database health separate.
+
+## Configuration
+
+Deployment supplies ENVIRONMENT (development, staging or production), S3_ENDPOINT, S3_REGION,
+S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY. The startup helper validates the environment's
+HTTPS endpoint, Garage region and application bucket. Pass an explicit environment as its second
+argument in tests. For isolated local fixtures use `storage(env)` with explicit settings or inject
+`memoryStorage()` in unit tests. Existing callers of `storage(env)` still validate their own bindings.
+
+## Object client
+
+Authorize before reading. Use stream for large responses and read only for bounded files.
+Streams forward cancellation. Errors after headers terminate the stream. StorageError.kind identifies
+missing, forbidden, timeout, unavailable or invalid operations. ETags are opaque. Low-level writes
+need application-owned durable intent, verification and cleanup. An interrupted multipart upload can
+leave parts or a completed object.
 
 Follow the [contract](https://github.com/chalmers-choir/.github/blob/main/docs/storage.md)
 and [runbook](https://github.com/chalmers-choir/csk-infra/blob/main/docs/storage.md).
-From the workspace root, with Garage 2.6.0 on PATH, run
-`python3 ../csk-infra/scripts/garage-test.py bun run test:storage`.
+From the workspace root with Garage 2.6.0 and PostgreSQL's pg_virtualenv on PATH, run
+`pg_virtualenv python3 ../csk-infra/scripts/garage-test.py bun run test:storage`.

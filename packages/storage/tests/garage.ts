@@ -1,3 +1,4 @@
+import { exerciseFiles } from "./files";
 import assert from "node:assert/strict";
 import { storage } from "../src";
 const env = process.env;
@@ -26,11 +27,21 @@ for (const [own, foreign] of [
   const stat = await api.stat("p/a");
   assert.equal(stat.type, "image/png");
   assert.equal(stat.size, 3);
+  const inventory = await api.inventory("p/", 1);
+  assert.equal(inventory.items[0]?.key, "p/a");
+  assert.equal(inventory.items[0]?.size, 3);
+  assert.ok(inventory.items[0]?.lastModified);
+  assert.ok(inventory.next);
+  assert.equal(
+    (await api.inventory("p/", 1, inventory.next)).items[0]?.key,
+    "p/b",
+  );
   const page = await api.list("p/", 1);
   assert.deepEqual(page.keys, ["p/a"]);
   assert.ok(page.next);
   assert.deepEqual((await api.list("p/", 1, page.next)).keys, ["p/b"]);
   const denied = storage({ ...foreign, S3_BUCKET: own.S3_BUCKET });
+  await assert.rejects(denied.inventory("p/"), { kind: "forbidden" });
   await assert.rejects(denied.read("p/a"), { kind: "forbidden" });
   await assert.rejects(denied.write("p/a", bytes, "image/png"), {
     kind: "forbidden",
@@ -44,3 +55,4 @@ await assert.rejects(
   storage({ ...env, S3_ENDPOINT: "http://127.0.0.1:1" }).ready(),
   { kind: "unavailable" },
 );
+await exerciseFiles(storage(env));

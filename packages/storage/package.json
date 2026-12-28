@@ -1,10 +1,11 @@
 {
   "name": "@chalmers-choir/storage",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Private Garage object storage for Bun servers",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./files": "./src/files.ts"
   },
   "files": [
     "src"
@@ -16,5 +17,17 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "peerDependencies": {
+    "drizzle-orm": "^1.0.0-rc.6"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "drizzle-orm": "1.0.0-rc.6",
+    "postgres": "4.3.0"
   }
 }

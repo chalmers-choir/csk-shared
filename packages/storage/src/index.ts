@@ -92,15 +92,62 @@ function key(value: string) {
     throw new StorageError("invalid");
   return value;
 }
+function nextPage(next?: string) {
+  return next ? { next } : {};
+}
 function pageSize(limit: number) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000)
     throw new StorageError("invalid");
   return limit;
 }
-export function storage(env: Env): Storage {
+/** Bind a deployed CSK application to its own bucket at startup. */
+export function applicationStorage(app: string, env: Env = process.env) {
+  const { endpoint, bucket, region } = storageConfig(env);
+  const tier = env.ENVIRONMENT;
+  if (tier !== "development" && tier !== "staging" && tier !== "production")
+    throw Error("Invalid ENVIRONMENT");
+  const prefix =
+    tier === "production" ? "" : tier === "staging" ? "staging-" : "dev-";
+  if (endpoint !== "https://" + prefix + "s3.chalmerssangkor.se")
+    throw Error("Unexpected S3_ENDPOINT");
+  if (bucket !== app) throw Error("Unexpected S3_BUCKET");
+  if (region !== "garage") throw Error("Unexpected S3_REGION");
+  return storage(env);
+}
+
+export interface Inventory {
+  inventory(
+    prefix: string,
+    limit?: number,
+    cursor?: string,
+  ): Promise<{
+    items: { key: string; size: number; lastModified: string }[];
+    next?: string;
+  }>;
+}
+
+export function storage(env: Env): Storage & Inventory {
   const client = new Bun.S3Client(storageConfig(env));
   const file = (name: string) => client.file(key(name));
+  const page = (prefix: string, limit: number, cursor?: string) =>
+    client.list({
+      prefix,
+      maxKeys: pageSize(limit),
+      ...(cursor ? { continuationToken: cursor } : {}),
+    });
   return {
+    inventory: (prefix, limit = 100, cursor) =>
+      safe(async () => {
+        const result = await page(prefix, limit, cursor);
+        const items = (result.contents ?? []).map(
+          ({ key, size, lastModified }) => {
+            if (!key || size === undefined || !lastModified)
+              throw new StorageError("invalid");
+            return { key, size, lastModified };
+          },
+        );
+        return { items, ...nextPage(result.nextContinuationToken) };
+      }),
     write: (name, bytes, type) =>
       safe(async () => {
         await file(name).write(bytes, { type });
@@ -136,16 +183,12 @@ export function storage(env: Env): Storage {
     },
     list: (prefix, limit = 1000, cursor) =>
       safe(async () => {
-        const result = await client.list({
-          prefix,
-          maxKeys: pageSize(limit),
-          continuationToken: cursor,
-        });
+        const result = await page(prefix, limit, cursor);
         return {
           keys: (result.contents ?? []).flatMap((item) =>
             item.key ? [item.key] : [],
           ),
-          next: result.nextContinuationToken,
+          ...nextPage(result.nextContinuationToken),
         };
       }),
     ready: () =>
@@ -185,7 +228,7 @@ export function memoryStorage(): Storage {
       const page = keys.slice(0, pageSize(limit));
       return {
         keys: page,
-        next: keys.length > limit ? page.at(-1) : undefined,
+        ...nextPage(keys.length > limit ? page.at(-1) : undefined),
       };
     },
     async ready() {},
