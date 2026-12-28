@@ -1,24 +1,35 @@
 {
-  "name": "csk-shared",
-  "private": true,
-  "workspaces": [
-    "packages/*"
+  "name": "@chalmers-choir/storage",
+  "version": "0.2.1",
+  "description": "Private Garage object storage for Bun servers",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./files": "./src/files.ts"
+  },
+  "files": [
+    "src"
   ],
-  "packageManager": "bun@1.5.0",
-  "scripts": {
-    "lint": "oxlint --deny-warnings",
-    "format": "oxfmt --write",
-    "format:check": "oxfmt --check",
-    "typecheck": "tsc",
-    "test": "bun test",
-    "test:storage": "bun packages/storage/tests/garage.ts",
-    "test:package": "bun scripts/test-package.ts",
-    "generate": "bun packages/release-notes/scripts/generate-schema.ts && oxfmt --write packages/release-notes/schema.json"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chalmers-choir/csk-shared.git",
+    "directory": "packages/storage"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "drizzle-orm": "^1.0.0-rc.6"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    }
   },
   "devDependencies": {
-    "@types/bun": "1.5.0",
-    "oxfmt": "0.84.0",
-    "oxlint": "1.99.0",
-    "typescript": "7.1.2"
+    "drizzle-orm": "1.0.0-rc.6",
+    "postgres": "4.3.0",
+    "pg": "8.23.1",
+    "@types/pg": "8.23.1"
   }
 }
