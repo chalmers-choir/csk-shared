@@ -32,7 +32,7 @@ are still in use.
 
 ## Attach small files with Drizzle
 
-Use Drizzle ORM with postgres.js (tested with Drizzle 1.0.0-rc.6 and postgres 4.3.0).
+Use Drizzle ORM with postgres.js or node-postgres (tested with Drizzle 1.0.0-rc.6).
 Export the shared table from your application's Drizzle schema and generate a normal migration.
 Reserve the files/ prefix for this module. Use the default PostgreSQL search path.
 

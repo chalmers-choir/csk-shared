@@ -1,6 +1,6 @@
 {
   "name": "@chalmers-choir/storage",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Private Garage object storage for Bun servers",
   "type": "module",
   "exports": {
@@ -28,6 +28,8 @@
   },
   "devDependencies": {
     "drizzle-orm": "1.0.0-rc.6",
-    "postgres": "4.3.0"
+    "postgres": "4.3.0",
+    "pg": "8.23.1",
+    "@types/pg": "8.23.1"
   }
 }

@@ -1,7 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { and, eq, inArray, isNull, sql, type AnyRelations } from "drizzle-orm";
+import {
+  index,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+  type PgQueryResultHKT,
+} from "drizzle-orm/pg-core";
+import type {
+  PgAsyncDatabase,
+  PgAsyncTransaction,
+} from "drizzle-orm/pg-core/async";
 import { StorageError, type Storage } from "./index";
 
 /** Reference liveId with an immediate foreign key. Retiring a referenced file then fails in PostgreSQL. */
@@ -26,12 +36,11 @@ export const storedFiles = pgTable(
 const key = (id: string) => "files/" + id;
 const digest = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
-type Transaction = Parameters<
-  Parameters<PostgresJsDatabase["transaction"]>[0]
->[0];
-
-export function fileStorage(
-  db: PostgresJsDatabase,
+export function fileStorage<
+  HKT extends PgQueryResultHKT,
+  Relations extends AnyRelations,
+>(
+  db: PgAsyncDatabase<HKT, Relations>,
   objects: Storage,
   options: { retentionDays: number },
 ) {
@@ -39,7 +48,7 @@ export function fileStorage(
   if (!Number.isSafeInteger(retentionDays) || retentionDays < 1)
     throw Error("Invalid file retention");
 
-  async function retire(tx: Transaction, id: string) {
+  async function retire(tx: PgAsyncTransaction<HKT, Relations>, id: string) {
     const [retired] = await tx
       .update(storedFiles)
       .set({
@@ -54,7 +63,7 @@ export function fileStorage(
   async function save<T>(
     input: Uint8Array,
     type: string,
-    attach: (tx: Transaction, id: string) => Promise<T>,
+    attach: (tx: PgAsyncTransaction<HKT, Relations>, id: string) => Promise<T>,
   ) {
     const bytes = Uint8Array.from(input);
     const id = randomUUID();
@@ -100,13 +109,24 @@ export function fileStorage(
 
   /** Claim one bounded batch. A crash or failed delete leaves the row eligible for retry. */
   async function cleanup() {
-    const due = await db.execute<{ id: string }>(sql`
-     update storage_file set retry_after=now()+interval '1 hour'
-     where id in (
-       select id from storage_file
-       where delete_after <= now() and (retry_after is null or retry_after <= now())
-       order by delete_after, id limit 25 for update skip locked
-     ) returning id`);
+    const due = await db
+      .update(storedFiles)
+      .set({ retryAfter: sql`now()+interval '1 hour'` })
+      .where(
+        inArray(
+          storedFiles.id,
+          db
+            .select({ id: storedFiles.id })
+            .from(storedFiles)
+            .where(
+              sql`${storedFiles.deleteAfter} <= now() and (${storedFiles.retryAfter} is null or ${storedFiles.retryAfter} <= now())`,
+            )
+            .orderBy(storedFiles.deleteAfter, storedFiles.id)
+            .limit(25)
+            .for("update", { skipLocked: true }),
+        ),
+      )
+      .returning({ id: storedFiles.id });
     let failed = 0;
     for (const { id } of due) {
       try {
