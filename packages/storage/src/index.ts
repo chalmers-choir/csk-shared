@@ -1,4 +1,12 @@
 type Env = Record<string, string | undefined>;
+const storageSettings = [
+  "S3_ENDPOINT",
+  "S3_REGION",
+  "S3_BUCKET",
+  "S3_ACCESS_KEY_ID",
+  "S3_SECRET_ACCESS_KEY",
+] as const;
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export function storageConfig(env: Env) {
   function required(name: string) {
     const value = env[name];
@@ -100,14 +108,77 @@ function pageSize(limit: number) {
     throw new StorageError("invalid");
   return limit;
 }
-/** Bind a deployed CSK application to its own bucket at startup. */
-export function applicationStorage(app: string, env: Env = process.env) {
+type ApplicationStorageOptions = {
+  local: "required" | "optional";
+  /** The deployed application's hostname stem, when its origin also needs validation. */
+  publicHost?: string;
+};
+
+function localApplication(env: Env) {
+  if (env.ENVIRONMENT !== "development" && env.ENVIRONMENT !== "test") {
+    if (env.ENVIRONMENT || env.NODE_ENV === "production") return false;
+  }
+  if (env.APP_ORIGIN)
+    return loopback.has(URL.parse(env.APP_ORIGIN)?.hostname ?? "");
+  return (
+    env.NODE_ENV !== "production" && !env.S3_ENDPOINT?.startsWith("https:")
+  );
+}
+
+/** Bind a deployed CSK application to its own bucket. Local Garage is explicitly opt-in. */
+export function applicationStorage(app: string, env?: Env): Storage & Inventory;
+export function applicationStorage(
+  app: string,
+  env: Env,
+  options: ApplicationStorageOptions & { local: "required" },
+): Storage & Inventory;
+export function applicationStorage(
+  app: string,
+  env: Env,
+  options: ApplicationStorageOptions,
+): (Storage & Inventory) | undefined;
+export function applicationStorage(
+  app: string,
+  env: Env = process.env,
+  options?: ApplicationStorageOptions,
+) {
+  if (options && localApplication(env)) {
+    if (
+      options.local === "optional" &&
+      env.NODE_ENV !== "production" &&
+      storageSettings.every((name) => !env[name])
+    )
+      return undefined;
+
+    const { endpoint, bucket, region } = storageConfig(env);
+    const url = new URL(endpoint);
+    // The local Compose stack uses a private Garage service instead of a loopback port.
+    const localCompose =
+      endpoint === "http://garage:3900" &&
+      loopback.has(URL.parse(env.APP_ORIGIN ?? "")?.hostname ?? "");
+    if (
+      url.protocol !== "http:" ||
+      (!loopback.has(url.hostname) && !localCompose)
+    )
+      throw Error("Unexpected local S3_ENDPOINT");
+    if (bucket !== app + "-local" && !/^fixture-[a-z0-9-]+$/.test(bucket))
+      throw Error("Unexpected local S3_BUCKET");
+    if (region !== "garage") throw Error("Unexpected S3_REGION");
+    return storage(env);
+  }
+
   const { endpoint, bucket, region } = storageConfig(env);
   const tier = env.ENVIRONMENT;
   if (tier !== "development" && tier !== "staging" && tier !== "production")
     throw Error("Invalid ENVIRONMENT");
   const prefix =
     tier === "production" ? "" : tier === "staging" ? "staging-" : "dev-";
+  if (
+    options?.publicHost &&
+    URL.parse(env.APP_ORIGIN ?? "")?.hostname !==
+      prefix + options.publicHost + ".chalmerssangkor.se"
+  )
+    throw Error("Unexpected APP_ORIGIN");
   if (endpoint !== "https://" + prefix + "s3.chalmerssangkor.se")
     throw Error("Unexpected S3_ENDPOINT");
   if (bucket !== app) throw Error("Unexpected S3_BUCKET");

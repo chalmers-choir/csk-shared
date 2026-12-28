@@ -1,6 +1,6 @@
 import { exerciseFiles } from "./files";
 import assert from "node:assert/strict";
-import { storage } from "../src";
+import { applicationStorage, storage } from "../src";
 const env = process.env;
 assert.match(env.S3_ENDPOINT ?? "", /^http:\/\/127\.0\.0\.1:\d+$/);
 for (const bucket of [env.S3_BUCKET, env.OTHER_S3_BUCKET])
@@ -15,7 +15,11 @@ for (const [own, foreign] of [
   [env, other],
   [other, env],
 ] as const) {
-  const api = storage(own);
+  const api = applicationStorage(
+    "fixture-app",
+    { ...own, ENVIRONMENT: "test", APP_ORIGIN: "http://localhost:3000" },
+    { local: "required" },
+  );
   await api.ready();
   const bytes = new Uint8Array([0, 1, 255]);
   for (const name of ["p/a", "p/b"]) await api.write(name, bytes, "image/png");
