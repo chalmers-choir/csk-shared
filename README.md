@@ -1,95 +1,55 @@
-# CSK Shared
+# Runtime
 
-Reusable TypeScript packages for Chalmers Sångkör applications.
+Validate [CSK application settings](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md) at server startup and pass typed values to features.
 
-## Available packages
+## Installation
 
-### [Auth](packages/auth)
-
-Hub sign-in, session cookies, shared PostgreSQL sessions and opt-in back-channel logout for applications.
-
-### [Logging](packages/logging)
-
-Structured JSON logs in the format shared by every server application.
-
-### [Mail](packages/mail)
-
-Transactional email with SMTP and local Mailpit capture.
-
-### [Maintenance](packages/maintenance)
-
-Interactive and scripted maintenance commands for Bun applications.
-
-### [Release notes](packages/release-notes)
-
-Localized, version-aware application announcements.
-
-### [Runtime](packages/runtime)
-
-Validated server settings and public metadata for CSK applications.
-
-### [Storage](packages/storage)
-
-Private Garage objects and optional file attachments for Drizzle applications.
-
-Each package README covers installation, a working example and the API.
-
-## Developing packages
-
-```bash
-bun install
-bun run lint
-bun run format
-bun run typecheck
-bun run test
-bun run test:package
-bun audit
+```sh
+bun add --exact @chalmers-choir/runtime
 ```
 
-`test:package` installs the packed archives in an empty project and runs each package's `tests/consumer.ts` against them. It needs network access. CI runs all of these checks, with `format:check` in place of `format`. Run `pg_virtualenv bun run test:package --auth-db` to include the PostgreSQL session contract against the packed auth archive.
+## Quick start
 
-### Try a change in an application
+```ts
+import { applicationRuntime } from "@chalmers-choir/runtime";
+import type { PublicRuntime } from "@chalmers-choir/runtime";
 
-Before you publish, install your version of a package in an application on your computer. Pack it from the
-root of this repository, here with `logging`:
+function health({ environment, version }: PublicRuntime) {
+  return { status: "ok", environment, version };
+}
 
-```bash
-cd packages/logging
-bun pm pack --destination /tmp/csk-packages
+const runtime = applicationRuntime("csk-bookie", process.env, {
+  localOrigin: "http://127.0.0.1:5174",
+});
+const port = runtime.port ?? 3102;
+const response = health(runtime.public);
 ```
 
-Then add the archive in the application's workspace that uses the package, such as `apps/api`, and start the
-application:
+Keep the bind address and default port in the server entry point. Pass only the fields each feature
+needs. Browser code can use `import type` for `PublicRuntime`. The server builds `runtime.public` from
+`appId`, `environment` and `version` only. Pick the fields that belong in each existing response.
 
-```bash
-bun add /tmp/csk-packages/chalmers-choir-logging-*.tgz
-```
+## Configuration
 
-After another change, pack and add it again. `bun add` writes the path of the archive to `package.json` and
-`bun.lock`, so don't commit them. To go back to the published version:
+`applicationRuntime(appId, env?, options?)` reads `process.env` on each call unless you supply a
+settings object. Use the repository name as the application ID. Empty strings count as unset.
 
-```bash
-git restore package.json ../../bun.lock
-bun install
-```
+- **Deployed** applications use `NODE_ENV=production`, including shared DEV. Set `ENVIRONMENT` to
+  `development`, `staging` or `production`. Supply the exact HTTPS origin without a trailing slash.
+  For example, Bookie on DEV uses `https://dev-bookie.chalmerssangkor.se`. Hub uses the portal
+  hostname and the production website uses the apex domain.
+- **Local** development uses `NODE_ENV=development` with `ENVIRONMENT` unset or `development`.
+  If `APP_ORIGIN` is absent, only development builds use the optional `localOrigin` default.
+- **Tests** use `NODE_ENV=test` or a development build with `ENVIRONMENT=test`. Test runners default
+  to the test tier. For disposable production images, pass `{ disposable: true }` and explicitly set
+  both a loopback `APP_ORIGIN` and a `development` or `test` tier.
 
-### Package structure
+Local and test origins must be canonical HTTP or HTTPS origins on `localhost`, `127.0.0.1` or `[::1]`.
+Without an origin, local tools and test runners receive `origin: undefined`. Check for a validated
+loopback origin and apply the capability's own safeguards before enabling local sign-in or insecure
+endpoints. Neither the mode nor the tier grants permission. Third-party Login Clients use auth's
+own origin and issuer checks.
 
-```plaintext
-packages/<name>/
-├── src/            Published source, exported from src/index.ts
-├── tests/          Tests, fixtures and consumer.ts
-├── README.md
-└── package.json
-```
-
-- Name the package `@chalmers-choir/<name>`, matching its directory.
-- List the published files in `files`. Keep public paths and exports stable.
-- Keep tool configuration at the workspace root until a package needs an override.
-- Start each README with the package's purpose, then use Installation, Quick start, Usage, Configuration and Reference where they apply.
-
-## Publishing packages
-
-Follow the organization-wide [package release guide](https://github.com/chalmers-choir/.github/blob/main/docs/releasing-packages.md). [GitHub Releases](https://github.com/chalmers-choir/csk-shared/releases) hold the release history.
-
-`publish.yml` includes every workspace package that is not marked `private`. npm trusts that workflow filename, so renaming it requires updating the trusted publisher of every package.
+Supply the image's build identifier as `APP_VERSION` on deployments, preserving the baked value
+when assembling settings. Release versions and DEV identifiers are both accepted. Local and test
+runs default to `dev`. Optional `PORT` accepts decimal digits from 1 through 65535.
