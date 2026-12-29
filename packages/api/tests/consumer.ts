@@ -51,3 +51,33 @@ await assert.rejects(
   createDelegatedVerifier(delegated)(null),
   TokenVerificationError,
 );
+
+// A packed package supports an explicitly enabled disposable loopback fixture.
+const previousNodeEnv = process.env.NODE_ENV;
+const previousTier = process.env.ENVIRONMENT;
+try {
+  process.env.NODE_ENV = "production";
+  process.env.ENVIRONMENT = "test";
+  const local = {
+    ...config,
+    issuer: "http://127.0.0.1:3010/api/auth",
+    resource: "http://127.0.0.1:3011",
+  };
+  assert.throws(() => createServiceClient(local, { allowLoopbackHttp: true }));
+  const localClient = createServiceClient(local, {
+    allowLoopbackHttp: true,
+    disposable: true,
+    fetch: async (url) =>
+      Response.json(
+        url.endsWith("/token")
+          ? { access_token: "local", token_type: "Bearer" }
+          : { issuer: local.issuer, token_endpoint: local.issuer + "/token" },
+      ),
+  });
+  assert.equal(await localClient.token(), "local");
+} finally {
+  if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = previousNodeEnv;
+  if (previousTier === undefined) delete process.env.ENVIRONMENT;
+  else process.env.ENVIRONMENT = previousTier;
+}
