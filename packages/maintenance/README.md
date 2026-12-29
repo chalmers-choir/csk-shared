@@ -1,6 +1,6 @@
 # @chalmers-choir/maintenance
 
-Gives a Bun application a maintenance console, with menus for operators and the same commands for scripts. The package handles prompts, confirmation and exit codes. Your application owns the operations, their configuration and who may run them.
+Gives a Bun application a maintenance console, with menus for operators and the same commands for scripts. The package handles prompts, confirmation and exit codes, and supplies small read-only diagnostics and feature-check primitives. Your application owns the operations, their configuration and who may run them.
 
 ## Installation
 
@@ -153,6 +153,87 @@ const stop = reportChecks(checks, (result) =>
 A result has the `feature`, its `state` (`ok`, `failed` or `off`) and `durationMs`. A failure also has a `reason`: `timeout`, the error's code, such as `ECONNREFUSED`, or `error`. Error messages are left out, because they can contain credentials. Throw `new CheckError("keys_differ")` to give your own reason.
 
 Checks run side by side, each for at most `timeoutMs`. They must not change anything or send messages. Set `reuseMs` on one that shouldn't run every round, such as signing in to a mail server. Then `reportChecks` repeats a successful result for that long.
+
+### On-demand feature checks
+
+Reuse the safe, read-only checks declared by the application, but instantiate the runner once at server startup:
+
+```typescript
+import { createCheckRunner } from "@chalmers-choir/maintenance/checks";
+
+const readFeatureHealth = createCheckRunner(checks);
+// Inside an app-owned, authorized diagnostics route:
+const observations = await readFeatureHealth();
+```
+
+The runner schedules nothing between requests. Checks run side by side with their own timeouts. Concurrent
+requests share each outstanding check; successful results are reused for `reuseMs` if configured. Every
+observation has `checkedAt` (UTC ISO timestamp) from the actual outcome, including cached observations.
+A failed check reports only `timeout` or `error`; raw exception messages and codes stay out of the API.
+An absent check is `off`, not healthy.
+
+If a check ignores abort and continues after its timeout, later requests receive that same timeout observation
+with its original `checkedAt` until the underlying work settles. This keeps callers bounded and prevents a
+pile-up of operations against an unavailable dependency. Checks should honor their abort signal.
+Use one on-demand runner per server. While migrating, keep existing logs and avoid duplicate checks by
+passing the _same runner_ to `reportChecks` instead of the original array:
+
+```typescript
+const stop = reportChecks(readFeatureHealth, (result) =>
+  log.info("feature.checked", result),
+);
+```
+
+Scheduled reporting shares the in-flight work and reuse cache with remote requests, while retaining its
+original result shape and local reason codes. Calling `reportChecks(checks, ...)` with an array remains
+unchanged and independent. Do not replace independent alerts until the direct health polling path has
+been verified.
+
+### Describing read-only diagnostics
+
+Use `@chalmers-choir/maintenance/diagnostics` for a small, explicit list of parameterless diagnostics that
+an application chooses to expose. It does not discover or execute CLI commands, authorize requests or
+provide an API route.
+
+```typescript
+import {
+  describeDiagnostics,
+  diagnosticResult,
+  diagnosticUnavailable,
+  type ReadDiagnosticDescriptor,
+} from "@chalmers-choir/maintenance/diagnostics";
+
+const diagnostics: ReadDiagnosticDescriptor[] = [
+  {
+    id: "storage",
+    label: "Managed storage",
+    description: "File and byte counts",
+    effect: "read",
+    environments: ["staging", "production"],
+  },
+];
+
+// After authorizing discovery, use the application's validated deployment environment,
+// never one selected by the caller.
+const available = describeDiagnostics(diagnostics, "staging");
+
+// After authorizing this particular read and checking its environment, call the app's
+// existing read-only domain function and explicitly select safe values:
+const result = diagnosticResult({ fileCount: 10, bytes: null });
+```
+
+Discovery returns only the metadata of explicit read-only entries for the selected deployment tier.
+IDs are unique lowercase slugs, and parameters are empty. The application must verify the requested ID,
+actual environment, scoped service/user authorization, read permission, execution bounds and audit outcome
+before dispatching its own domain function. The same function can be called by a CLI command that formats
+its result for humans. Do not expose CLI `run` callbacks, stdout, prompts, overrides, or a generic command runner.
+
+The initial result shape accepts finite numbers, booleans and `null` for unknown metrics. It returns
+`state: "ok"` or `"partial"` (when any metric is `null`), `checkedAt` and the selected `values`; use
+`diagnosticUnavailable()` for a whole read that could not complete. This validates the shape, not the
+sensitivity of the selected fields. Applications must choose safe static metadata and safe aggregate values,
+not credentials, personal data, raw query results, object keys or error messages. Keep the original error
+in sanitized application logs, not the returned result.
 
 ### Testing commands
 
