@@ -106,7 +106,7 @@ const sessions = databaseSessions(store, auth.cookies);
 // await sessions.start({ actorId }, result.identity);
 ```
 
-Persist only a small validated JSON payload; application tables still own accounts, roles, grants and encrypted credentials. For app-specific session details, reference `authSessions.tokenDigest` with an `ON DELETE CASCADE` foreign key and write both rows in a transaction. The adapter uses PostgreSQL's default read-committed isolation. Schedule `store.cleanup()` with the app's existing maintenance loop. You can still supply your own `SessionStore` to `databaseSessions`.
+Persist only a small validated JSON payload; application tables still own accounts, roles, grants and encrypted credentials. For app-specific session details, reference `authSessions.tokenDigest` with an `ON DELETE CASCADE` foreign key and write both rows in a transaction. The adapter uses PostgreSQL's default read-committed isolation. Run `store.cleanup()` once at server startup as best-effort, nonblocking housekeeping, or from a manual maintenance command. Expiry is enforced by the session store regardless of when cleanup runs; do not perform a full cleanup in the sign-in transaction. You can still supply your own `SessionStore` to `databaseSessions`.
 
 ### Opt-in back-channel logout
 
