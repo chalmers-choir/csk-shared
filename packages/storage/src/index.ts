@@ -1,3 +1,5 @@
+import type { ApplicationRuntime } from "@chalmers-choir/runtime";
+
 type Env = Record<string, string | undefined>;
 const storageSettings = [
   "S3_ENDPOINT",
@@ -110,7 +112,9 @@ function pageSize(limit: number) {
 }
 type ApplicationStorageOptions = {
   local: "required" | "optional";
-  /** The deployed application's hostname stem, when its origin also needs validation. */
+  /** Validated first-party runtime; the selected bucket must match this application. */
+  runtime?: ApplicationRuntime;
+  /** Legacy hostname stem validation when not using a runtime context. */
   publicHost?: string;
 };
 
@@ -142,7 +146,22 @@ export function applicationStorage(
   env: Env = process.env,
   options?: ApplicationStorageOptions,
 ) {
-  if (options && localApplication(env)) {
+  const runtime = options?.runtime;
+  if (runtime && app !== runtime.appId)
+    throw Error("Unexpected storage application");
+  const origin = runtime ? runtime.origin : env.APP_ORIGIN;
+  const local = runtime ? runtime.mode !== "deployed" : localApplication(env);
+  if (options && local) {
+    // A production-image fixture must have been classified as a test, not local development.
+    if (runtime && env.NODE_ENV === "production" && runtime.mode !== "test")
+      throw Error("Unexpected local runtime");
+    // Production-image fixtures can only use local storage with an explicit loopback origin.
+    if (
+      runtime &&
+      (origin || env.NODE_ENV === "production") &&
+      !loopback.has(URL.parse(origin ?? "")?.hostname ?? "")
+    )
+      throw Error("Unexpected local APP_ORIGIN");
     if (
       options.local === "optional" &&
       env.NODE_ENV !== "production" &&
@@ -155,7 +174,7 @@ export function applicationStorage(
     // The local Compose stack uses a private Garage service instead of a loopback port.
     const localCompose =
       endpoint === "http://garage:3900" &&
-      loopback.has(URL.parse(env.APP_ORIGIN ?? "")?.hostname ?? "");
+      loopback.has(URL.parse(origin ?? "")?.hostname ?? "");
     if (
       url.protocol !== "http:" ||
       (!loopback.has(url.hostname) && !localCompose)
@@ -168,14 +187,15 @@ export function applicationStorage(
   }
 
   const { endpoint, bucket, region } = storageConfig(env);
-  const tier = env.ENVIRONMENT;
+  const tier = runtime ? runtime.environment : env.ENVIRONMENT;
   if (tier !== "development" && tier !== "staging" && tier !== "production")
     throw Error("Invalid ENVIRONMENT");
   const prefix =
     tier === "production" ? "" : tier === "staging" ? "staging-" : "dev-";
   if (
+    !runtime &&
     options?.publicHost &&
-    URL.parse(env.APP_ORIGIN ?? "")?.hostname !==
+    URL.parse(origin ?? "")?.hostname !==
       prefix + options.publicHost + ".chalmerssangkor.se"
   )
     throw Error("Unexpected APP_ORIGIN");

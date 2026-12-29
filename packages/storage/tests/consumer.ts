@@ -23,3 +23,25 @@ assert.throws(
     ),
   /S3_ENDPOINT/,
 );
+
+const { applicationRuntime } = await import("@chalmers-choir/runtime");
+const runtime = applicationRuntime("chalmers-sangkor", {
+  NODE_ENV: "production",
+  ENVIRONMENT: "production",
+  APP_ORIGIN: "https://chalmerssangkor.se",
+  APP_VERSION: "1.0.0",
+});
+assert.equal(
+  typeof applicationStorage(
+    "chalmers-sangkor",
+    {
+      S3_ENDPOINT: "https://s3.chalmerssangkor.se",
+      S3_REGION: "garage",
+      S3_BUCKET: "chalmers-sangkor",
+      S3_ACCESS_KEY_ID: "fixture",
+      S3_SECRET_ACCESS_KEY: "fixture",
+    },
+    { runtime, local: "required" },
+  ).inventory,
+  "function",
+);

@@ -100,10 +100,15 @@ establish full integrity. Keep database health separate.
 Deployment supplies ENVIRONMENT (development, staging or production), S3_ENDPOINT, S3_REGION,
 S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY. The startup helper validates the environment's
 HTTPS endpoint, Garage region and application bucket. Pass an explicit environment as its second
-argument in tests. Applications can opt into isolated local Garage without duplicating the environment checks:
+argument in tests. Applications with a validated runtime can pass that context instead of repeating hostname and
+tier checks, and opt into isolated local Garage:
 
 ```ts
+import { applicationRuntime } from "@chalmers-choir/runtime";
+
+const runtime = applicationRuntime("csk-bookie");
 const objects = applicationStorage("csk-bookie", process.env, {
+  runtime,
   local: "optional",
 });
 ```
@@ -112,8 +117,11 @@ Use `local: "required"` when the local feature needs storage to run. Only local 
 test environments may use an HTTP loopback endpoint, with an `<app>-local` or `fixture-*` bucket
 and the Garage region. A local Compose stack can use `http://garage:3900` with a loopback
 `APP_ORIGIN`. Deployed environments always require all five S3 settings and their exact HTTPS
-Garage host and application bucket. When needed, pass `publicHost` (for example `"portal"` for
-Hub) to also validate the deployed application origin's hostname.
+Garage host and application bucket. The runtime context must belong to the same application as
+the selected bucket. A disposable production-image fixture must use the runtime's explicit
+fixture opt-in and a loopback origin; its storage settings are required. For legacy callers
+without a runtime context, pass `publicHost` (for example `"portal"` for Hub) when needed to
+validate the deployed application origin's hostname.
 
 Optional local storage is disabled only in non-production builds when all five settings are empty or absent. Partial,
 incorrect or cross-environment settings fail at startup. With no third argument,
