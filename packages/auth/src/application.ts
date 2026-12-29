@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { ApplicationRuntime } from "@chalmers-choir/runtime";
 import {
   type HubConfig,
   isLoopbackOrigin,
@@ -103,27 +104,63 @@ type ApplicationAuth = {
     }
 );
 
-/** Assemble a CSK Login Client with its own origin, Hub binding and cookie policy. */
+/** Assemble a CSK Login Client from validated applicationRuntime or legacy environment settings. */
 export function applicationAuth(
-  repository: Repository,
+  application: Repository | ApplicationRuntime,
   env: Env,
   options: ApplicationAuthOptions & { cookies: "required" },
 ): ApplicationAuth & { cookies: Cookies; origin: URL };
 export function applicationAuth(
-  repository: Repository,
+  application: Repository | ApplicationRuntime,
   env: Env,
   options: ApplicationAuthOptions,
 ): ApplicationAuth;
 export function applicationAuth(
-  repository: Repository,
+  application: Repository | ApplicationRuntime,
   env: Env,
   options: ApplicationAuthOptions,
 ): ApplicationAuth {
+  const repository =
+    typeof application === "string" ? application : application.appId;
   if (!Object.hasOwn(hosts, repository))
     throw new Error("Unknown auth application");
-  return configureAuth(repository, env, options, (origin, local) =>
-    local ? undefined : validateOrigin(repository, origin, env.ENVIRONMENT),
-  );
+  if (typeof application === "string")
+    return configureAuth(application, env, options, (origin, local) =>
+      local ? undefined : validateOrigin(application, origin, env.ENVIRONMENT),
+    );
+
+  // Runtime has already resolved the app's tier and validated its origin.
+  // Auth opt-in remains independent of the runtime classification.
+  const origin = application.origin ? new URL(application.origin) : undefined;
+  const loopback = !!origin && isLoopbackOrigin(origin);
+  const local =
+    !!options.local &&
+    application.mode !== "deployed" &&
+    (!origin || loopback) &&
+    (env.NODE_ENV === "development" ||
+      (env.NODE_ENV === "test" && application.mode === "test") ||
+      (env.NODE_ENV === "production" &&
+        application.mode === "test" &&
+        loopback &&
+        options.local.disposable === true));
+  if (application.mode !== "deployed" && !local)
+    throw new Error("Local auth configuration requires explicit opt-in");
+  const expectedIssuer =
+    application.mode === "deployed"
+      ? "https://" +
+        (application.environment === "production"
+          ? ""
+          : application.environment === "staging"
+            ? "staging-"
+            : "dev-") +
+        "portal." +
+        domain +
+        "/api/auth"
+      : undefined;
+  return configureAuth(repository, env, options, () => expectedIssuer, {
+    origin,
+    local,
+  });
 }
 
 /** Bind an independently registered Login Client without assuming a CSK application hostname. */
@@ -165,18 +202,9 @@ export function loginClientAuth(
   });
 }
 
-function configureAuth(
-  repository: string,
-  env: Env,
-  options: ApplicationAuthOptions,
-  issuerForOrigin: (
-    origin: URL | undefined,
-    local: boolean,
-  ) => string | undefined,
-): ApplicationAuth {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(repository))
-    throw new Error("Invalid auth application namespace");
-  const lifetime = validateSessionLifetimeMs(options.sessionLifetimeMs);
+// Preserve the original policy for callers that have not adopted applicationRuntime,
+// including independently registered Login Clients with arbitrary HTTPS origins.
+function legacyAuthContext(env: Env, options: ApplicationAuthOptions) {
   const localTier =
     !env.ENVIRONMENT || ["development", "test"].includes(env.ENVIRONMENT);
   const localRuntime =
@@ -203,6 +231,23 @@ function configureAuth(
   const local =
     !!options.local &&
     ((localRuntime && (!origin || localOrigin)) || disposable);
+  return { origin, local };
+}
+
+function configureAuth(
+  repository: string,
+  env: Env,
+  options: ApplicationAuthOptions,
+  issuerForOrigin: (
+    origin: URL | undefined,
+    local: boolean,
+  ) => string | undefined,
+  resolved?: { origin: URL | undefined; local: boolean },
+): ApplicationAuth {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(repository))
+    throw new Error("Invalid auth application namespace");
+  const lifetime = validateSessionLifetimeMs(options.sessionLifetimeMs);
+  const { origin, local } = resolved ?? legacyAuthContext(env, options);
   const expectedIssuer = issuerForOrigin(origin, local);
   const hubRequired = (local ? options.local!.hub : options.hub) === "required";
   const hubSupplied = oidcSettings.some((name) => !!env[name]);

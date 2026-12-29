@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { applicationRuntime } from "@chalmers-choir/runtime";
 import {
   applicationAuth,
   loginClientAuth,
@@ -88,3 +89,24 @@ const independent = loginClientAuth(
   { hub: "required" },
 );
 assert.ok(independent.config);
+
+const runtime = applicationRuntime("csk-bookie", {
+  NODE_ENV: "production",
+  ENVIRONMENT: "development",
+  APP_ORIGIN: "https://dev-bookie.chalmerssangkor.se",
+  APP_VERSION: "dev-fixture",
+});
+const firstParty = applicationAuth(
+  runtime,
+  {
+    NODE_ENV: "production",
+    OIDC_CLIENT_ID: "fixture",
+    OIDC_CLIENT_SECRET: "fixture-secret",
+    OIDC_ISSUER: "https://dev-portal.chalmerssangkor.se/api/auth",
+    COOKIE_SECRET: "z".repeat(32),
+  },
+  { hub: "required" },
+);
+assert.equal(firstParty.local, false);
+assert.equal(firstParty.origin?.origin, runtime.origin);
+assert.equal(firstParty.cookies?.name("session"), "__Host-csk-bookie_session");
