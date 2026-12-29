@@ -18,17 +18,52 @@ export class TokenVerificationError extends Error {
 }
 
 type Transport = (url: string, init: RequestInit) => Promise<Response>;
-type Options = { fetch?: Transport };
+type Options = {
+  fetch?: Transport;
+  /** Permit HTTP only when both the issuer and resource are literal loopback URLs. */
+  allowLoopbackHttp?: boolean;
+  /** Additional opt-in for a disposable production-mode test fixture. */
+  disposable?: boolean;
+};
 
-function secure(value: string) {
+function loopback(value: string) {
+  // Check the input, not only the parsed URL: URL accepts alternative IPv4 spellings.
+  return /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?(?:\/|$)/.test(
+    value,
+  );
+}
+
+function localHttpAllowed(issuer: string, resource: string, options: Options) {
+  if (
+    options.allowLoopbackHttp !== true ||
+    !loopback(issuer) ||
+    !loopback(resource)
+  )
+    return false;
+  const { NODE_ENV, ENVIRONMENT } = process.env;
+  const localTier =
+    !ENVIRONMENT || ENVIRONMENT === "development" || ENVIRONMENT === "test";
+  return (
+    localTier &&
+    (NODE_ENV === "development" ||
+      NODE_ENV === "test" ||
+      (NODE_ENV === "production" &&
+        options.disposable === true &&
+        (ENVIRONMENT === "development" || ENVIRONMENT === "test")))
+  );
+}
+
+function secure(value: string, allowLoopbackHttp = false) {
   const url = URL.parse(value);
   if (
     !url ||
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" &&
+      !(allowLoopbackHttp && url.protocol === "http:" && loopback(value))) ||
     url.username ||
     url.password ||
     url.hash ||
-    url.search
+    url.search ||
+    (url.protocol === "http:" && /[?#]/.test(value))
   )
     throw Error("Expected a secure Hub or API URL");
   return url;
@@ -39,8 +74,9 @@ function settings(
   options: Options,
   mode: Mode,
 ) {
-  const hub = secure(issuer);
-  const api = secure(resource);
+  const allowLoopbackHttp = localHttpAllowed(issuer, resource, options);
+  const hub = secure(issuer, allowLoopbackHttp);
+  const api = secure(resource, allowLoopbackHttp);
   if (mode === "delegated") {
     if (!/^user:(member|admin)\.[a-zA-Z0-9:._-]+$/.test(scope))
       throw Error("Expected one delegated Hub scope");
@@ -48,11 +84,11 @@ function settings(
     throw Error("Expected one API scope");
   const send = options.fetch ?? fetch;
   const hubFetch: Transport = (input, init) => {
-    if (secure(String(input)).origin !== hub.origin)
+    if (secure(String(input), allowLoopbackHttp).origin !== hub.origin)
       throw Error("Unexpected Hub endpoint");
     return send(input, { ...init, redirect: "error" });
   };
-  return { hub, api, send, hubFetch };
+  return { hub, api, send, hubFetch, allowLoopbackHttp };
 }
 
 function once<T>(load: () => Promise<T>) {
@@ -85,6 +121,9 @@ function clientSettings(config: Client, options: Options, mode: Mode) {
                 : init.body,
           }),
         timeout: 10,
+        ...(hub.protocol === "http:" && {
+          execute: [oauth.allowInsecureRequests],
+        }),
       },
     );
     if (server.serverMetadata().issuer !== issuer)
@@ -204,7 +243,7 @@ export function createServiceClient(config: Client, options: Options = {}) {
 function verifier(config: Audience, options: Options, mode: Mode) {
   const { issuer, resource, clientId } = config;
   if (!clientId.trim()) throw Error("Missing client ID");
-  const { hub, hubFetch } = settings(config, options, mode);
+  const { hub, hubFetch, allowLoopbackHttp } = settings(config, options, mode);
   const keys = once(async () => {
     const discovery = await hubFetch(
       hub.href.replace(/\/$/, "") + "/.well-known/openid-configuration",
@@ -219,7 +258,7 @@ function verifier(config: Audience, options: Options, mode: Mode) {
     const metadata = await discovery.json();
     if (metadata.issuer !== issuer || typeof metadata.jwks_uri !== "string")
       throw Error("Invalid Hub metadata");
-    return createRemoteJWKSet(secure(metadata.jwks_uri), {
+    return createRemoteJWKSet(secure(metadata.jwks_uri, allowLoopbackHttp), {
       [customFetch]: hubFetch,
     });
   });

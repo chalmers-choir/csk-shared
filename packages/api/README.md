@@ -134,3 +134,20 @@ Both verifiers throw `TokenVerificationError`. Use its `code` to choose an appli
 | `hub_unavailable`    | 503 when discovery or signing keys cannot be loaded |
 
 A verification failure never grants access. Treat configuration errors separately at startup.
+
+## Disposable local development and tests
+
+HTTPS is required by default, including hosted DEV. For a local Hub fixture and local API
+only, pass `{ allowLoopbackHttp: true }` as the second argument to any of the four factories.
+Both configured URLs must use literal loopback hosts (`localhost`, `127.0.0.1`, or `[::1]`);
+non-loopback HTTP, mixed local/hosted endpoints, credentials, query strings and fragments are
+not allowed. The process must run with `NODE_ENV=development` or `NODE_ENV=test` and an unset,
+development or test deployment tier.
+
+For disposable production-image tests (such as the website's local Bookie/Hub HTTP stub),
+the fixture must independently opt in and pass `{ allowLoopbackHttp: true, disposable: true }`.
+This additionally requires explicit development or test tier and the same literal loopback
+restrictions. Never set these options based only on `ENVIRONMENT=development`; use the
+application's explicit local/disposable-fixture guard. Use only synthetic credentials and data.
+Discovery, token requests and signing-key requests remain restricted to the exact issuer
+origin; an HTTPS issuer cannot downgrade to HTTP, and redirects are always rejected.
