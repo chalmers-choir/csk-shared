@@ -1,6 +1,6 @@
 {
   "name": "@chalmers-choir/api",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Server-to-server access to CSK APIs",
   "type": "module",
   "exports": {
