@@ -2,8 +2,8 @@ import * as oauth from "openid-client";
 import { createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
 
 type Access = { issuer: string; resource: string; scope: string };
-type Audience = Access & { clientId: string };
-type Client = Audience & { clientSecret: string };
+type Audience = Access & { clientId?: string };
+type Client = Access & { clientId: string; clientSecret: string };
 type Mode = "service" | "delegated";
 const exchangeGrant = "urn:ietf:params:oauth:grant-type:token-exchange";
 const accessTokenType = "urn:ietf:params:oauth:token-type:access_token";
@@ -242,7 +242,8 @@ export function createServiceClient(config: Client, options: Options = {}) {
 
 function verifier(config: Audience, options: Options, mode: Mode) {
   const { issuer, resource, clientId } = config;
-  if (!clientId.trim()) throw Error("Missing client ID");
+  if (clientId !== undefined && !clientId.trim())
+    throw Error("Missing client ID");
   const { hub, hubFetch, allowLoopbackHttp } = settings(config, options, mode);
   const keys = once(async () => {
     const discovery = await hubFetch(
@@ -292,8 +293,10 @@ function verifier(config: Audience, options: Options, mode: Mode) {
       throw new TokenVerificationError("hub_unavailable");
     });
     if (
-      payload.client_id !== clientId ||
-      (payload.azp !== undefined && payload.azp !== clientId) ||
+      typeof payload.client_id !== "string" ||
+      !payload.client_id.trim() ||
+      (clientId !== undefined && payload.client_id !== clientId) ||
+      (payload.azp !== undefined && payload.azp !== payload.client_id) ||
       payload.cnf !== undefined ||
       typeof payload.jti !== "string" ||
       !payload.jti.trim() ||
@@ -301,7 +304,13 @@ function verifier(config: Audience, options: Options, mode: Mode) {
       payload.iat > Math.floor(Date.now() / 1000)
     )
       throw new TokenVerificationError("invalid_token");
-    return payload;
+    return {
+      sub: payload.sub,
+      client_id: payload.client_id,
+      act: payload.act,
+      sid: payload.sid,
+      scope: payload.scope,
+    };
   };
 }
 
@@ -311,18 +320,18 @@ function requireScope(granted: unknown, required: string) {
 }
 
 export function createServiceVerifier(config: Audience, options: Options = {}) {
-  const { clientId, scope } = config;
+  const { scope } = config;
   const verify = verifier(config, options, "service");
   return async (authorization: string | null) => {
     const payload = await verify(authorization);
     if (
-      payload.sub !== clientId ||
+      payload.sub !== payload.client_id ||
       payload.act !== undefined ||
       payload.sid !== undefined
     )
       throw new TokenVerificationError("invalid_token");
     requireScope(payload.scope, scope);
-    return { clientId };
+    return { clientId: payload.client_id };
   };
 }
 
@@ -330,10 +339,16 @@ export function createDelegatedVerifier(
   config: Audience,
   options: Options = {},
 ) {
-  const { clientId, scope } = config;
+  const { scope } = config;
   const verify = verifier(config, options, "delegated");
   return async (authorization: string | null) => {
-    const { sub, act, sid, scope: granted } = await verify(authorization);
+    const {
+      sub,
+      act,
+      sid,
+      scope: granted,
+      client_id: clientId,
+    } = await verify(authorization);
     if (
       typeof sub !== "string" ||
       !sub.trim() ||

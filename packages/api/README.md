@@ -9,7 +9,7 @@ For this example a choir member runs a rehearsal calendar and a separate program
 Ask a Hub Admin to register the calendar's HTTPS origin as its audience, with the display name
 “Rehearsal calendar” and the machine scope `api:calendar.read`. Register the generator as a
 service client with only that scope, no sign-in and no redirects. Give the generator its client ID
-and secret, and give the calendar the expected client ID. See the
+and secret. The calendar authorizes by registered scope, with no client configuration. See the
 [Hub integration guide](https://github.com/chalmers-choir/csk-hub/blob/master/apps/api/src/core/auth/oauth/README.md).
 
 Repeat registration separately in each environment. Set HUB_ISSUER to the exact HTTPS issuer
@@ -24,7 +24,6 @@ Create one client per grant at server startup. Both servers use these settings.
 const access = {
   issuer: process.env.HUB_ISSUER!,
   resource: process.env.CALENDAR_ORIGIN!,
-  clientId: process.env.GENERATOR_ID!,
   scope: "api:calendar.read",
 };
 ```
@@ -36,6 +35,7 @@ Handle failures in the application. A 401 clears the cached token for the next c
 import { createServiceClient } from "@chalmers-choir/api";
 const calendar = createServiceClient({
   ...access,
+  clientId: process.env.GENERATOR_ID!,
   clientSecret: process.env.GENERATOR_SECRET!,
 });
 export async function rehearsals() {
@@ -60,7 +60,10 @@ export async function list(request: Request) {
 }
 ```
 
-The verifier accepts Hub machine access tokens only. Bearer tokens are reusable until expiry.
+The verifier accepts Hub machine access tokens only, issued for the exact audience with
+the required scope and a consistent signed client identity. Any Hub client granted that
+scope is accepted. To additionally require a specific caller, set `clientId` on the
+verifier configuration. An empty pin is invalid. Bearer tokens are reusable until expiry.
 Local signature checks cannot detect revocation immediately. Rotate secrets in Hub and recreate
 clients with the new credentials. Never log tokens, secrets or Authorization headers.
 
@@ -77,6 +80,7 @@ import { createDelegatedClient } from "@chalmers-choir/api";
 const calendar = createDelegatedClient({
   ...access,
   scope: "user:member.calendar",
+  clientId: process.env.GENERATOR_ID!,
   clientSecret: process.env.GENERATOR_SECRET!,
 });
 
@@ -119,7 +123,7 @@ export async function caller(request: Request) {
 ```
 
 The verified user comes from `sub` and the actor from `act.sub`, which must match
-`client_id` and the configured client. The calendar still decides which objects the user
+`client_id`; when a caller pin is configured, both must match it. The calendar still decides which objects the user
 can read. Record both identities for audit. A delegated bearer token remains reusable
 until expiry. Local JWT checks cannot observe later changes to a Hub session or role.
 

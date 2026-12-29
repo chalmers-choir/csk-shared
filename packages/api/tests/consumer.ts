@@ -23,6 +23,15 @@ const client = createServiceClient(config, {
 });
 assert.equal(await client.token(), "fixture");
 await assert.rejects(createServiceVerifier(config)(null));
+const access = {
+  issuer: config.issuer,
+  resource: config.resource,
+  scope: config.scope,
+};
+await assert.rejects(
+  createServiceVerifier(access)(null),
+  TokenVerificationError,
+);
 
 const delegated = { ...config, scope: "user:admin.sample" };
 const exchange = createDelegatedClient(delegated, {
@@ -48,7 +57,7 @@ const exchange = createDelegatedClient(delegated, {
 assert.equal(exchange.consentScope, "user:delegate:admin.sample");
 assert.equal(await exchange.exchange("login"), "delegated");
 await assert.rejects(
-  createDelegatedVerifier(delegated)(null),
+  createDelegatedVerifier({ ...access, scope: delegated.scope })(null),
   TokenVerificationError,
 );
 
