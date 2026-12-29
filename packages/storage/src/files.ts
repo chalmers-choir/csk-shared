@@ -33,6 +33,11 @@ export const storedFiles = pgTable(
   ],
 );
 
+// Small claims let concurrent callers share work; the cap bounds startup work.
+const CLEANUP_BATCH_SIZE = 25;
+const MAX_FILES_PER_CLEANUP = 1000;
+const HEALTH_SAMPLE_SIZE = 5;
+
 const key = (id: string) => "files/" + id;
 const digest = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -109,13 +114,19 @@ export function fileStorage<
 
   /** Drain up to 1,000 due files in bounded claims. Failed deletes may retry on a later invocation. */
   async function cleanup() {
+    // A fixed cutoff excludes files that become due (or eligible for retry) during this run.
     const [run] = await db
       .select({ cutoff: sql<string>`now()::text` })
       .from(sql`(values (1)) as cleanup_run`);
-    const cutoff = run!.cutoff;
+    if (!run) throw Error("Missing database cleanup cutoff");
+    const { cutoff } = run;
     let deleted = 0;
     let failed = 0;
-    for (let batch = 0; batch < 40; batch++) {
+    while (deleted + failed < MAX_FILES_PER_CLEANUP) {
+      const batchSize = Math.min(
+        CLEANUP_BATCH_SIZE,
+        MAX_FILES_PER_CLEANUP - deleted - failed,
+      );
       const due = await db
         .update(storedFiles)
         .set({ retryAfter: sql`now()+interval '1 hour'` })
@@ -129,7 +140,7 @@ export function fileStorage<
                 sql`${storedFiles.deleteAfter} <= ${cutoff}::timestamptz and (${storedFiles.retryAfter} is null or ${storedFiles.retryAfter} <= ${cutoff}::timestamptz)`,
               )
               .orderBy(storedFiles.deleteAfter, storedFiles.id)
-              .limit(25)
+              .limit(batchSize)
               .for("update", { skipLocked: true }),
           ),
         )
@@ -143,8 +154,7 @@ export function fileStorage<
           failed++;
         }
       }
-      // A fixed cutoff excludes files that become due (or eligible for retry) during this run.
-      if (due.length < 25) break;
+      if (due.length < batchSize) break;
     }
     return { deleted, failed };
   }
@@ -161,8 +171,11 @@ export function fileStorage<
           : sql`${storedFiles.liveId} is not null`,
       )
       .orderBy(storedFiles.liveId)
-      .limit(5);
-    cursor = files.length === 5 ? (files.at(-1)?.id ?? undefined) : undefined;
+      .limit(HEALTH_SAMPLE_SIZE);
+    cursor =
+      files.length === HEALTH_SAMPLE_SIZE
+        ? (files.at(-1)?.id ?? undefined)
+        : undefined;
     for (const { id } of files) if (id) await objects.stat(key(id));
   }
   return { save, read, retire, cleanup, check };
