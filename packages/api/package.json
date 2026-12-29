@@ -1,0 +1,24 @@
+{
+  "name": "@chalmers-choir/api",
+  "version": "0.1.0",
+  "description": "Server-to-server access to CSK APIs",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chalmers-choir/csk-shared.git",
+    "directory": "packages/api"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "openid-client": "6.9.1",
+    "jose": "6.3.1"
+  }
+}

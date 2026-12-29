@@ -11,6 +11,14 @@
         "typescript": "7.1.2",
       },
     },
+    "packages/api": {
+      "name": "@chalmers-choir/api",
+      "version": "0.1.0",
+      "dependencies": {
+        "jose": "6.3.1",
+        "openid-client": "6.9.1",
+      },
+    },
     "packages/auth": {
       "name": "@chalmers-choir/auth",
       "version": "0.3.0",
@@ -96,6 +104,8 @@
     },
   },
   "packages": {
+    "@chalmers-choir/api": ["@chalmers-choir/api@workspace:packages/api"],
+
     "@chalmers-choir/auth": ["@chalmers-choir/auth@workspace:packages/auth"],
 
     "@chalmers-choir/logging": ["@chalmers-choir/logging@workspace:packages/logging"],
