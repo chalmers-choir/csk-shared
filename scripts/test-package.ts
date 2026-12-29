@@ -70,6 +70,25 @@ try {
   cpSync(join(workspace, "tsconfig.json"), join(project, "tsconfig.json"));
   run("bun", "install");
   run("bun", "run", "tsc");
+
+  // Ops compiles the server package without DOM ambient declarations.
+  // Verify the packed public API under those stricter Bun fetch types too.
+  writeFileSync(
+    join(project, "tsconfig.api.json"),
+    JSON.stringify({
+      extends: "./tsconfig.json",
+      compilerOptions: {
+        target: "ES2022",
+        lib: ["ES2023"],
+        module: "ESNext",
+        moduleResolution: "Bundler",
+        verbatimModuleSyntax: true,
+        isolatedModules: true,
+      },
+      include: ["api.ts"],
+    }),
+  );
+  run("bun", "run", "tsc", "-p", "tsconfig.api.json");
   for (const consumer of consumers) run("bun", consumer);
   console.log(
     "Installed the archives and ran " + consumers.length + " consumer checks",

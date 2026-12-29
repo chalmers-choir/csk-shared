@@ -255,8 +255,15 @@ function verifier(config: Audience, options: Options, mode: Mode) {
       },
     );
     if (!discovery.ok) throw Error("Hub discovery failed");
-    const metadata = await discovery.json();
-    if (metadata.issuer !== issuer || typeof metadata.jwks_uri !== "string")
+    const metadata: unknown = await discovery.json();
+    if (
+      typeof metadata !== "object" ||
+      metadata === null ||
+      !("issuer" in metadata) ||
+      metadata.issuer !== issuer ||
+      !("jwks_uri" in metadata) ||
+      typeof metadata.jwks_uri !== "string"
+    )
       throw Error("Invalid Hub metadata");
     return createRemoteJWKSet(secure(metadata.jwks_uri, allowLoopbackHttp), {
       [customFetch]: hubFetch,

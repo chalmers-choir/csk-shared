@@ -229,3 +229,27 @@ test("requires a Hub user, session and the expected acting client", async () => 
     code: "hub_unavailable",
   });
 });
+
+test("rejects malformed discovery metadata without fetching keys", async () => {
+  for (const body of [
+    null,
+    [],
+    42,
+    {},
+    { issuer },
+    { issuer: "https://wrong.example", jwks_uri: metadata.jwks_uri },
+    { issuer, jwks_uri: 42 },
+  ]) {
+    let requests = 0;
+    const verify = createDelegatedVerifier(config, {
+      fetch: async () => {
+        requests++;
+        return Response.json(body);
+      },
+    });
+    await expect(verify("Bearer token")).rejects.toMatchObject({
+      code: "hub_unavailable",
+    });
+    expect(requests).toBe(1);
+  }
+});
