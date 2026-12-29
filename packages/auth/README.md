@@ -12,8 +12,10 @@ bun add --exact @chalmers-choir/auth
 
 ```ts
 import { applicationAuth } from "@chalmers-choir/auth";
+import { applicationRuntime } from "@chalmers-choir/runtime";
 
-const auth = applicationAuth("csk-bookie", process.env, {
+const runtime = applicationRuntime("csk-bookie", process.env);
+const auth = applicationAuth(runtime, process.env, {
   hub: "optional",
   local: { hub: "optional" },
   sessionLifetimeMs: 4 * 60 * 60 * 1000,
@@ -30,16 +32,21 @@ Set the login cookie and redirect to the authorization URL. At callback, clear t
 
 ## Configuration
 
-Call `applicationAuth` once at startup for the official CSK applications. It reads `ENVIRONMENT`, `APP_ORIGIN`, the three OIDC variables
-and `COOKIE_SECRET`, validates the app's own HTTPS origin and tier's Hub issuer, and returns validated
-configuration, cookies, sign-in factory and a safe status for startup logs. Set `hub: "required"` for
+Call `applicationAuth(runtime, env, options)` at startup for official CSK Login Clients. Pass the
+validated result of `applicationRuntime` created at the app entry point; auth uses its identity, origin,
+mode and deployment tier directly and validates the three OIDC variables and `COOKIE_SECRET`,
+including exact tier-specific Hub issuer binding. The existing `applicationAuth(repository, env, options)`
+form remains supported. Both return validated configuration, cookies, sign-in factory and a safe status
+for startup logs. Set `hub: "required"` for
 apps that require Hub, or `hub: "optional"` when they can run without it. All OIDC variables may be
 absent for an optional integration; incomplete or invalid settings fail startup. Set
 `cookies: "required"` for independent application cookies, including website emergency access.
 
 Explicit `local: { hub: "optional" }` allows loopback development/test and an HTTPS test issuer.
-For local Ops alone, also set `origin: "http://127.0.0.1"` and `ephemeralCookies: true` inside
-the local policy to generate a temporary signing key during development. For disposable
+For local Ops alone, set the loopback default via `applicationRuntime(..., { localOrigin: "http://127.0.0.1" })`
+and `ephemeralCookies: true` inside the auth local policy to generate a temporary signing key during true development.
+With the legacy auth form the default remains `local.origin` instead. The runtime form never substitutes
+an origin from auth options, and disposable production-image tests require opt-in at both boundaries. For disposable
 production-image tests only, the caller may enable `local.disposable` after verifying its existing
 disposable-environment guard; it still requires an explicit loopback origin and development/test tier.
 These settings do not grant a local sign-in or bypass application authorization. The lower-level

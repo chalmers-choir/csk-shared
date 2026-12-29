@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { applicationRuntime } from "@chalmers-choir/runtime";
 import {
   applicationAuth,
   loginClientAuth,
@@ -470,4 +471,117 @@ test("independent Login Clients use any configured HTTPS origin with an exact tr
       testing,
     ),
   ).toThrow("OIDC_ISSUER");
+});
+
+test("validated first-party context owns origin and tier; issuer remains exact", () => {
+  for (const [environment, prefix] of [
+    ["production", ""],
+    ["staging", "staging-"],
+    ["development", "dev-"],
+  ]) {
+    const env = {
+      ...binding,
+      ENVIRONMENT: environment,
+      APP_VERSION: "1.0.0",
+      APP_ORIGIN: "https://" + prefix + "bookie.chalmerssangkor.se",
+      OIDC_ISSUER: "https://" + prefix + "portal.chalmerssangkor.se/api/auth",
+    };
+    const runtime = applicationRuntime("csk-bookie", env, { disposable: true });
+    const auth = applicationAuth(
+      runtime,
+      { ...env, ENVIRONMENT: "test", APP_ORIGIN: "http://localhost" },
+      optional,
+    );
+    expect(auth.local).toBe(false);
+    expect(auth.config?.expectedIssuer).toBe(env.OIDC_ISSUER);
+    expect(auth.origin?.origin).toBe(env.APP_ORIGIN);
+    expect(auth.cookies?.name("session")).toBe("__Host-csk-bookie_session");
+    expect(() =>
+      applicationAuth(
+        runtime,
+        { ...env, OIDC_ISSUER: env.OIDC_ISSUER + "/" },
+        required,
+      ),
+    ).toThrow("OIDC_ISSUER");
+    expect(() =>
+      applicationAuth(runtime, { ...env, COOKIE_SECRET: "" }, required),
+    ).toThrow("COOKIE_SECRET");
+  }
+  const hub = applicationRuntime("csk-hub", {
+    ...binding,
+    APP_VERSION: "1",
+    APP_ORIGIN: "https://portal.chalmerssangkor.se",
+  });
+  expect(() => applicationAuth(hub, binding, required)).toThrow(
+    "Unknown auth application",
+  );
+});
+
+test("runtime local and test contexts still require independent auth policy opt-ins", () => {
+  const env = { NODE_ENV: "development" };
+  const runtime = applicationRuntime("csk-ops", env, {
+    localOrigin: "http://127.0.0.1:5176",
+  });
+  const localPolicy = {
+    hub: "required",
+    cookies: "required",
+    local: { hub: "optional", ephemeralCookies: true },
+  } as const;
+  const auth = applicationAuth(runtime, env, localPolicy);
+  expect(auth.local).toBe(true);
+  expect(auth.config).toBeUndefined();
+  expect(auth.cookies.name("login")).toBe("csk-ops_login");
+  expect(auth.origin.origin).toBe("http://127.0.0.1:5176");
+  expect(() => applicationAuth(runtime, env, required)).toThrow("opt-in");
+
+  const testEnv = { NODE_ENV: "test", APP_ORIGIN: "http://localhost:5176" };
+  const testRuntime = applicationRuntime("csk-ops", testEnv);
+  expect(() => applicationAuth(testRuntime, testEnv, required)).toThrow(
+    "opt-in",
+  );
+  expect(() => applicationAuth(testRuntime, testEnv, localPolicy)).toThrow(
+    "COOKIE_SECRET",
+  );
+  const explicit = applicationAuth(
+    testRuntime,
+    { ...testEnv, COOKIE_SECRET: binding.COOKIE_SECRET },
+    localPolicy,
+  );
+  expect(explicit.local).toBe(true);
+  expect(explicit.config).toBeUndefined();
+
+  const disposableEnv = {
+    ...testEnv,
+    NODE_ENV: "production",
+    ENVIRONMENT: "development",
+  };
+  const disposableRuntime = applicationRuntime("csk-ops", disposableEnv, {
+    disposable: true,
+  });
+  expect(() =>
+    applicationAuth(disposableRuntime, disposableEnv, localPolicy),
+  ).toThrow("opt-in");
+  const disposablePolicy = {
+    ...localPolicy,
+    local: { ...localPolicy.local, disposable: true },
+  };
+  expect(() =>
+    applicationAuth(disposableRuntime, disposableEnv, disposablePolicy),
+  ).toThrow("COOKIE_SECRET");
+  expect(
+    applicationAuth(
+      disposableRuntime,
+      { ...disposableEnv, COOKIE_SECRET: binding.COOKIE_SECRET },
+      disposablePolicy,
+    ).local,
+  ).toBe(true);
+
+  // Generic clients keep accepting independently chosen HTTPS origins (and trailing slash).
+  expect(
+    loginClientAuth(
+      "independent",
+      { ...binding, APP_ORIGIN: "https://independent.example.org/" },
+      required,
+    ).origin?.origin,
+  ).toBe("https://independent.example.org");
 });
