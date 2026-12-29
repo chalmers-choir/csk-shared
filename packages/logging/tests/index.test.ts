@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createLogger, withLogContext } from "../src/index";
+import { applicationRuntime } from "../../runtime/src/index";
+import {
+  createLogger,
+  type RuntimeLogMetadata,
+  withLogContext,
+} from "../src/index";
 
 function setup(env: Record<string, string> = {}) {
   const lines: string[] = [];
@@ -92,6 +97,118 @@ describe("createLogger", () => {
       "r1",
       undefined,
     ]);
+  });
+});
+
+describe("runtime metadata", () => {
+  const runtime = applicationRuntime("csk-ops", {
+    NODE_ENV: "production",
+    ENVIRONMENT: "staging",
+    APP_ORIGIN: "https://staging-ops.chalmerssangkor.se",
+    APP_VERSION: "1.2.3",
+  });
+
+  test("derives service and overrides raw env metadata without logging the runtime object", () => {
+    const lines: string[] = [];
+    const metadata = {
+      ...runtime.public,
+      origin: "https://example.test/private",
+      cookieSecret: "never-log-this",
+    };
+    const log = createLogger({
+      runtime: metadata,
+      env: { ENVIRONMENT: "production", APP_VERSION: "old" },
+      write: (line) => lines.push(line),
+    });
+    log.debug("example");
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toEqual({
+      time: expect.any(String),
+      level: "debug",
+      service: "csk-ops",
+      environment: "staging",
+      version: "1.2.3",
+      msg: "example",
+    });
+    expect(lines[0]).not.toContain("never-log-this");
+    expect(lines[0]).not.toContain("example.test/private");
+  });
+
+  test.each([
+    ["development", ["debug", "info"]],
+    ["staging", ["debug", "info"]],
+    ["production", ["info"]],
+    ["test", ["info"]],
+  ] as const)(
+    "uses effective %s for default levels",
+    (environment, expected) => {
+      const lines: string[] = [];
+      const log = createLogger({
+        runtime: { ...runtime.public, environment },
+        env: { ENVIRONMENT: "development", LOG_LEVEL: "" },
+        write: (line) => lines.push(line),
+      });
+      log.debug("example");
+      log.info("example");
+      expect(lines.map((line) => JSON.parse(line).level)).toEqual([
+        ...expected,
+      ]);
+    },
+  );
+
+  test("explicit LOG_LEVEL still applies; audit, context and redaction remain intact", async () => {
+    const lines: string[] = [];
+    const log = createLogger({
+      service: "csk-ops",
+      runtime: runtime.public,
+      env: { LOG_LEVEL: "fatal" },
+      write: (line) => lines.push(line),
+    });
+    log.info("hidden");
+    await withLogContext({ requestId: "r1" }, async () => {
+      await Bun.sleep(1);
+      log.audit("auth.signed_in", {
+        actorId: "a1",
+        token: "example-secret",
+        user: { password: "example-password" },
+      });
+    });
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      level: "info",
+      audit: true,
+      requestId: "r1",
+      service: "csk-ops",
+      environment: "staging",
+      version: "1.2.3",
+      actorId: "a1",
+      token: "[Redacted]",
+      user: { password: "[Redacted]" },
+    });
+    expect(lines[0]).not.toContain("example-secret");
+    expect(lines[0]).not.toContain("example-password");
+    expect(() =>
+      createLogger({ runtime: runtime.public, env: { LOG_LEVEL: "loud" } }),
+    ).toThrow("loud");
+  });
+
+  test("rejects inconsistent service and malformed metadata without echoing the values", () => {
+    expect(() =>
+      createLogger({
+        service: "another-app",
+        runtime: runtime.public,
+        env: {},
+      }),
+    ).toThrow("Logger service must match runtime appId");
+    for (const metadata of [
+      { ...runtime.public, appId: " secret-value " },
+      { ...runtime.public, environment: "secret-value" },
+      { ...runtime.public, version: " secret-value " },
+    ]) {
+      expect(() =>
+        createLogger({ runtime: metadata as RuntimeLogMetadata, env: {} }),
+      ).toThrow(/^Invalid runtime (appId|environment|version)$/);
+    }
   });
 });
 

@@ -42,6 +42,28 @@ Put the pipe in the server's own script. A script that runs several at once adds
 
 ## Usage
 
+### Using validated runtime metadata
+
+An application that already uses [`@chalmers-choir/runtime`](../runtime) can derive the service,
+environment and version from its validated public metadata. Create a bootstrap logger first if startup
+failures need logging, then use the runtime-aware logger for normal work:
+
+```typescript
+import { createLogger, logCrashes } from "@chalmers-choir/logging";
+import { applicationRuntime } from "@chalmers-choir/runtime";
+
+const bootstrap = createLogger({ service: "csk-bookie" });
+logCrashes(bootstrap);
+const runtime = applicationRuntime("csk-bookie");
+const log = createLogger({ runtime: runtime.public });
+```
+
+The bootstrap form works without valid runtime configuration. The runtime-aware form picks only
+`appId` (as `service`), `environment` and `version`; never put server settings or credentials in logs.
+If both `service` and `runtime` are supplied, the application IDs must agree. Logging does not depend on
+the runtime package or keep a mutable application-wide logger. The application decides where to create
+and pass its normal logger.
+
 ### Writing entries
 
 Keep `msg` constant and put values in fields, so entries can be found and counted:
@@ -137,7 +159,8 @@ const log = createLogger({
 | Variable      | Default                                         | Purpose                                                                        |
 | ------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ |
 | `LOG_LEVEL`   | `debug` in development and staging, else `info` | Least severe level written: `trace`, `debug`, `info`, `warn`, `error`, `fatal` |
-| `ENVIRONMENT` | Left out                                        | Logged as `environment`                                                        |
-| `APP_VERSION` | `dev`                                           | Logged as `version`                                                            |
+| `ENVIRONMENT` | Left out                                        | Bootstrap: logged as `environment` when set                                    |
+| `APP_VERSION` | `dev`                                           | Bootstrap: logged as `version`                                                 |
 
-An unknown `LOG_LEVEL` stops the application at startup.
+Runtime metadata takes precedence over the bootstrap environment and version fields. The default log level is
+computed from the effective environment; `LOG_LEVEL` still overrides it. An unknown `LOG_LEVEL` stops the application at startup.
