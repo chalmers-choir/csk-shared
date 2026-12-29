@@ -1,5 +1,8 @@
 import {
   createServiceClient,
+  createDelegatedClient,
+  createDelegatedVerifier,
+  TokenVerificationError,
   createServiceVerifier,
 } from "@chalmers-choir/api";
 import assert from "node:assert/strict";
@@ -20,3 +23,31 @@ const client = createServiceClient(config, {
 });
 assert.equal(await client.token(), "fixture");
 await assert.rejects(createServiceVerifier(config)(null));
+
+const delegated = { ...config, scope: "user:admin.sample" };
+const exchange = createDelegatedClient(delegated, {
+  fetch: async (url) =>
+    Response.json(
+      url.endsWith("/token")
+        ? {
+            access_token: "delegated",
+            token_type: "Bearer",
+            expires_in: 60,
+            scope: delegated.scope,
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          }
+        : {
+            issuer: config.issuer,
+            token_endpoint: config.issuer + "/token",
+            grant_types_supported: [
+              "urn:ietf:params:oauth:grant-type:token-exchange",
+            ],
+          },
+    ),
+});
+assert.equal(exchange.consentScope, "user:delegate:admin.sample");
+assert.equal(await exchange.exchange("login"), "delegated");
+await assert.rejects(
+  createDelegatedVerifier(delegated)(null),
+  TokenVerificationError,
+);

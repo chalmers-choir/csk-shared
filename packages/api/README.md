@@ -9,8 +9,8 @@ For this example a choir member runs a rehearsal calendar and a separate program
 Ask a Hub Admin to register the calendar's HTTPS origin as its audience, with the display name
 “Rehearsal calendar” and the machine scope `api:calendar.read`. Register the generator as a
 service client with only that scope, no sign-in and no redirects. Give the generator its client ID
-and secret, and give the calendar the expected client ID. Generic resource registration requires
-the [Hub changes in #41](https://github.com/chalmers-choir/csk-shared/issues/41).
+and secret, and give the calendar the expected client ID. See the
+[Hub integration guide](https://github.com/chalmers-choir/csk-hub/blob/master/apps/api/src/core/auth/oauth/README.md).
 
 Repeat registration separately in each environment. Set HUB_ISSUER to the exact HTTPS issuer
 including its path, CALENDAR_ORIGIN to the registered audience and GENERATOR_ID to the client ID.
@@ -63,3 +63,74 @@ export async function list(request: Request) {
 The verifier accepts Hub machine access tokens only. Bearer tokens are reusable until expiry.
 Local signature checks cannot detect revocation immediately. Rotate secrets in Hub and recreate
 clients with the new credentials. Never log tokens, secrets or Authorization headers.
+
+## Calling an API on behalf of a user
+
+Use a confidential sign-in client with an exact callback URL. Ask a Hub Admin to register
+`user:member.calendar` on the calendar API and grant that delegated scope to the client.
+Hub checks for an active user at exchange time. A `user:admin.` scope also requires a current
+Hub Admin. A machine grant cannot stand in for a user's consent.
+
+```ts
+import { createDelegatedClient } from "@chalmers-choir/api";
+
+const calendar = createDelegatedClient({
+  ...access,
+  scope: "user:member.calendar",
+  clientSecret: process.env.GENERATOR_SECRET!,
+});
+
+// Pass this scope string to the OIDC authorization request with PKCE.
+const scope = `openid profile ${calendar.consentScope}`;
+
+// Call once after the sign-in callback has validated state, nonce and PKCE.
+export async function calendarToken(loginAccessToken: string) {
+  return calendar.exchange(loginAccessToken);
+}
+```
+
+The authorization request must explicitly include `user:delegate:member.calendar`.
+The default sign-in flow in `@chalmers-choir/auth` 0.3.0 requests only `openid profile`.
+For a delegated flow, add the consent scope when building the authorization URL in the
+sign-in layer. Pass the resulting **access token** to the same client's exchange. An ID
+token, session cookie or user ID cannot replace it.
+
+Hub accepts each login access token for one exchange. The client shares discovery only.
+It never stores the user's token, coalesces exchanges or retries a failed exchange.
+If the outcome is uncertain, obtain a fresh authorization. Use the returned bearer token
+only for the registered API over HTTPS. Reject redirects and keep tokens out of logs.
+
+On the calendar server, verify the Authorization header before reading any data.
+
+```ts
+import { createDelegatedVerifier } from "@chalmers-choir/api";
+
+const verifyCalendar = createDelegatedVerifier({
+  ...access,
+  scope: "user:member.calendar",
+});
+
+export async function caller(request: Request) {
+  const { userId, clientId } = await verifyCalendar(
+    request.headers.get("authorization"),
+  );
+  return { userId, clientId };
+}
+```
+
+The verified user comes from `sub` and the actor from `act.sub`, which must match
+`client_id` and the configured client. The calendar still decides which objects the user
+can read. Record both identities for audit. A delegated bearer token remains reusable
+until expiry. Local JWT checks cannot observe later changes to a Hub session or role.
+
+## Verification failures
+
+Both verifiers throw `TokenVerificationError`. Use its `code` to choose an application response.
+
+| Code                 | Suggested response                                  |
+| -------------------- | --------------------------------------------------- |
+| `invalid_token`      | 401 for a missing or inappropriate bearer token     |
+| `insufficient_scope` | 403 for a token lacking the required permission     |
+| `hub_unavailable`    | 503 when discovery or signing keys cannot be loaded |
+
+A verification failure never grants access. Treat configuration errors separately at startup.
