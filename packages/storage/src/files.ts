@@ -12,7 +12,7 @@ import type {
   PgAsyncDatabase,
   PgAsyncTransaction,
 } from "drizzle-orm/pg-core/async";
-import { StorageError, type Storage } from "./index";
+import { StorageError, type Inventory, type Storage } from "./index";
 
 /** Reference liveId with an immediate foreign key. Retiring a referenced file then fails in PostgreSQL. */
 export const storedFiles = pgTable(
@@ -37,6 +37,27 @@ export const storedFiles = pgTable(
 const CLEANUP_BATCH_SIZE = 25;
 const MAX_FILES_PER_CLEANUP = 1000;
 const HEALTH_SAMPLE_SIZE = 5;
+const INVENTORY_PAGE_SIZE = 100;
+const MAX_INVENTORY_PAGES = 10;
+
+type Usage = { count: number; bytes: number };
+type InventoryTotals = {
+  total: Usage;
+  live: Usage;
+  nonLive: Usage;
+  unmatched: Usage;
+  unmanaged: Usage;
+};
+type InventoryDiagnostics =
+  | { status: "not-requested" | "unavailable" }
+  | ({ status: "complete" } & InventoryTotals)
+  | ({
+      status: "partial";
+      reason: "limit" | "failed" | "changed";
+    } & InventoryTotals);
+const managedKey =
+  /^files\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const emptyUsage = (): Usage => ({ count: 0, bytes: 0 });
 
 const key = (id: string) => "files/" + id;
 const digest = (bytes: Uint8Array) =>
@@ -46,7 +67,7 @@ export function fileStorage<
   Relations extends AnyRelations,
 >(
   db: PgAsyncDatabase<HKT, Relations>,
-  objects: Storage,
+  objects: Storage & Partial<Inventory>,
   options: { retentionDays: number },
 ) {
   const { retentionDays } = options;
@@ -159,6 +180,108 @@ export function fileStorage<
     return { deleted, failed };
   }
 
+  /** Read bucket metadata page by page and compare only matching managed IDs, never file contents. */
+  async function inventoryDiagnostics(): Promise<InventoryDiagnostics> {
+    if (!objects.inventory) return { status: "unavailable" };
+    const totals: InventoryTotals = {
+      total: emptyUsage(),
+      live: emptyUsage(),
+      nonLive: emptyUsage(),
+      unmatched: emptyUsage(),
+      unmanaged: emptyUsage(),
+    };
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    let pages = 0;
+    while (pages < MAX_INVENTORY_PAGES) {
+      try {
+        const page = await objects.inventory("", INVENTORY_PAGE_SIZE, cursor);
+        if (
+          page.items.length > INVENTORY_PAGE_SIZE ||
+          page.items.some(({ size }) => !Number.isSafeInteger(size) || size < 0)
+        )
+          throw Error("Invalid inventory page");
+        const keys = new Set(page.items.map(({ key }) => key));
+        if (
+          keys.size !== page.items.length ||
+          [...keys].some((key) => seen.has(key)) ||
+          (page.next && page.next === cursor)
+        )
+          return { status: "partial", reason: "changed", ...totals };
+
+        const ids = page.items.flatMap(({ key }) => {
+          const id = managedKey.exec(key)?.[1];
+          return id ? [id] : [];
+        });
+        const rows = ids.length
+          ? await db
+              .select({ id: storedFiles.id, liveId: storedFiles.liveId })
+              .from(storedFiles)
+              .where(inArray(storedFiles.id, ids))
+          : [];
+        const byId = new Map(rows.map(({ id, liveId }) => [id, liveId]));
+        for (const item of page.items) {
+          seen.add(item.key);
+          const id = managedKey.exec(item.key)?.[1];
+          const match = id ? byId.get(id) : undefined;
+          let usage = totals.unmanaged;
+          if (id) {
+            if (match === undefined) usage = totals.unmatched;
+            else if (match === null) usage = totals.nonLive;
+            else usage = totals.live;
+          }
+          usage.count++;
+          usage.bytes += item.size;
+          totals.total.count++;
+          totals.total.bytes += item.size;
+        }
+        pages++;
+        if (!page.next) return { status: "complete", ...totals };
+        cursor = page.next;
+      } catch {
+        // No raw provider/SQL errors or key names leave this diagnostic.
+        return pages
+          ? { status: "partial", reason: "failed", ...totals }
+          : { status: "unavailable" };
+      }
+    }
+    return { status: "partial", reason: "limit", ...totals };
+  }
+
+  /** One database snapshot; inventory is an explicit, bounded, approximate comparison. */
+  async function diagnostics({ scanInventory = false } = {}) {
+    const cutoff = sql`statement_timestamp()`;
+    const [database] = await db
+      .select({
+        cutoff: sql<string>`statement_timestamp()::text`,
+        live: sql<number>`count(*) filter (where ${storedFiles.deleteAfter} is null)`.mapWith(
+          Number,
+        ),
+        nonLive:
+          sql<number>`count(*) filter (where ${storedFiles.deleteAfter} is not null)`.mapWith(
+            Number,
+          ),
+        awaitingEligibility:
+          sql<number>`count(*) filter (where ${storedFiles.deleteAfter} > ${cutoff})`.mapWith(
+            Number,
+          ),
+        eligible:
+          sql<number>`count(*) filter (where ${storedFiles.deleteAfter} <= ${cutoff} and (${storedFiles.retryAfter} is null or ${storedFiles.retryAfter} <= ${cutoff}))`.mapWith(
+            Number,
+          ),
+        retryDeferred:
+          sql<number>`count(*) filter (where ${storedFiles.deleteAfter} <= ${cutoff} and ${storedFiles.retryAfter} > ${cutoff})`.mapWith(
+            Number,
+          ),
+      })
+      .from(storedFiles);
+    if (!database) throw Error("Missing storage diagnostics");
+    const inventory: InventoryDiagnostics = scanInventory
+      ? await inventoryDiagnostics()
+      : { status: "not-requested" };
+    return { database, inventory };
+  }
+
   let cursor: string | undefined;
   async function check() {
     await objects.ready();
@@ -178,5 +301,5 @@ export function fileStorage<
         : undefined;
     for (const { id } of files) if (id) await objects.stat(key(id));
   }
-  return { save, read, retire, cleanup, check };
+  return { save, read, retire, cleanup, check, diagnostics };
 }

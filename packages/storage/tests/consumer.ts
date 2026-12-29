@@ -45,3 +45,12 @@ assert.equal(
   ).inventory,
   "function",
 );
+
+const { fileStorage } = await import("@chalmers-choir/storage/files");
+const { drizzle } = await import("drizzle-orm/postgres-js");
+const { default: postgres } = await import("postgres");
+// The entrypoint creates no connection or timer; disposable DB tests exercise the query.
+const client = postgres("postgres://fixture:fixture@127.0.0.1:1/fixture");
+const files = fileStorage(drizzle({ client }), store, { retentionDays: 90 });
+assert.equal(typeof files.diagnostics, "function");
+await client.end();
