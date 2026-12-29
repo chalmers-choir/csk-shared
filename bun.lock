@@ -74,6 +74,10 @@
         "zod": "4.6.7",
       },
     },
+    "packages/runtime": {
+      "name": "@chalmers-choir/runtime",
+      "version": "0.1.0",
+    },
     "packages/storage": {
       "name": "@chalmers-choir/storage",
       "version": "0.3.1",
@@ -101,6 +105,8 @@
     "@chalmers-choir/maintenance": ["@chalmers-choir/maintenance@workspace:packages/maintenance"],
 
     "@chalmers-choir/release-notes": ["@chalmers-choir/release-notes@workspace:packages/release-notes"],
+
+    "@chalmers-choir/runtime": ["@chalmers-choir/runtime@workspace:packages/runtime"],
 
     "@chalmers-choir/storage": ["@chalmers-choir/storage@workspace:packages/storage"],
 

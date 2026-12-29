@@ -1,0 +1,20 @@
+{
+  "name": "@chalmers-choir/runtime",
+  "version": "0.1.0",
+  "description": "Validated application runtime settings for CSK servers",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chalmers-choir/csk-shared.git",
+    "directory": "packages/runtime"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
