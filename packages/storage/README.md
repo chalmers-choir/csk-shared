@@ -84,11 +84,15 @@ or retire only after removing its last reference.
 
 ### Maintenance
 
-Schedule `files.cleanup()` using the application's existing scheduler. An hourly run is a reasonable
-start for small volumes. Each call claims at most 25 due files and returns deleted and failed counts.
-Failures become eligible again in an hour. Record failures and run more frequently if work builds up.
-The package starts no timers. Register `files.check` as a read-only storage feature check. It checks
-bucket access, cleanup overdue by a day and up to five live objects in rotation. A sample cannot
+Call `files.cleanup()` once at server startup after the database is available, or from an
+explicit maintenance command. It attempts up to 1,000 files due at the start of the call in
+claims of at most 25, and returns deleted and failed counts. Failed deletes become eligible
+again in an hour; another run can retry them. Log failures and rerun the maintenance command
+if work remains or the limit is reached. A startup failure should be logged without preventing
+the app from serving requests. The package starts no timers.
+
+Register `files.check` as a read-only storage feature check. It checks bucket access and up to
+five live objects in rotation, not whether retired files await the next cleanup. A sample cannot
 establish full integrity. Keep database health separate.
 
 ## Configuration

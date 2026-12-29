@@ -107,47 +107,51 @@ export function fileStorage<
     return bytes;
   }
 
-  /** Claim one bounded batch. A crash or failed delete leaves the row eligible for retry. */
+  /** Drain up to 1,000 due files in bounded claims. Failed deletes may retry on a later invocation. */
   async function cleanup() {
-    const due = await db
-      .update(storedFiles)
-      .set({ retryAfter: sql`now()+interval '1 hour'` })
-      .where(
-        inArray(
-          storedFiles.id,
-          db
-            .select({ id: storedFiles.id })
-            .from(storedFiles)
-            .where(
-              sql`${storedFiles.deleteAfter} <= now() and (${storedFiles.retryAfter} is null or ${storedFiles.retryAfter} <= now())`,
-            )
-            .orderBy(storedFiles.deleteAfter, storedFiles.id)
-            .limit(25)
-            .for("update", { skipLocked: true }),
-        ),
-      )
-      .returning({ id: storedFiles.id });
+    const [run] = await db
+      .select({ cutoff: sql<string>`now()::text` })
+      .from(sql`(values (1)) as cleanup_run`);
+    const cutoff = run!.cutoff;
+    let deleted = 0;
     let failed = 0;
-    for (const { id } of due) {
-      try {
-        await objects.delete(key(id));
-        await db.delete(storedFiles).where(eq(storedFiles.id, id));
-      } catch {
-        failed++;
+    for (let batch = 0; batch < 40; batch++) {
+      const due = await db
+        .update(storedFiles)
+        .set({ retryAfter: sql`now()+interval '1 hour'` })
+        .where(
+          inArray(
+            storedFiles.id,
+            db
+              .select({ id: storedFiles.id })
+              .from(storedFiles)
+              .where(
+                sql`${storedFiles.deleteAfter} <= ${cutoff}::timestamptz and (${storedFiles.retryAfter} is null or ${storedFiles.retryAfter} <= ${cutoff}::timestamptz)`,
+              )
+              .orderBy(storedFiles.deleteAfter, storedFiles.id)
+              .limit(25)
+              .for("update", { skipLocked: true }),
+          ),
+        )
+        .returning({ id: storedFiles.id });
+      for (const { id } of due) {
+        try {
+          await objects.delete(key(id));
+          await db.delete(storedFiles).where(eq(storedFiles.id, id));
+          deleted++;
+        } catch {
+          failed++;
+        }
       }
+      // A fixed cutoff excludes files that become due (or eligible for retry) during this run.
+      if (due.length < 25) break;
     }
-    return { deleted: due.length - failed, failed };
+    return { deleted, failed };
   }
 
   let cursor: string | undefined;
   async function check() {
     await objects.ready();
-    const overdue = await db
-      .select({ id: storedFiles.id })
-      .from(storedFiles)
-      .where(sql`${storedFiles.deleteAfter}<now()-interval '1 day'`)
-      .limit(1);
-    if (overdue.length) throw Error("File cleanup overdue");
     const files = await db
       .select({ id: storedFiles.liveId })
       .from(storedFiles)

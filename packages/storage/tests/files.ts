@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sql, type AnyRelations } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { PgAsyncDatabase } from "drizzle-orm/pg-core/async";
@@ -87,7 +88,7 @@ async function exerciseDriver<
   await db.execute(
     sql`update storage_file set delete_after=now()-interval '2 days'`,
   );
-  await assert.rejects(files.check(), /overdue/);
+  await files.check();
   const flaky = fileStorage(
     db,
     {
@@ -104,5 +105,45 @@ async function exerciseDriver<
   await db.execute(sql`update storage_file set retry_after=now()`);
   assert.deepEqual(await files.cleanup(), { deleted: 1, failed: 0 });
   assert.deepEqual((await objects.list("files/")).keys, []);
+  // Drain beyond one batch. A failure whose retry time elapses during a run must not
+  // be attempted again until a new invocation.
+  const retryId = randomUUID();
+  await db.execute(sql`insert into storage_file (id, digest, delete_after)
+    select gen_random_uuid(), 'unused', now()-interval '2 days' from generate_series(1, 30)`);
+  await db.execute(sql`insert into storage_file (id, digest, delete_after)
+    values (${retryId}, 'unused', now()-interval '3 days')`);
+  let attempts = 0;
+  const delayedFailure = fileStorage(
+    db,
+    {
+      ...objects,
+      delete: async (name) => {
+        if (name === "files/" + retryId) {
+          attempts++;
+          await db.execute(
+            sql`update storage_file set retry_after=clock_timestamp() where id=${retryId}`,
+          );
+          throw Error("offline");
+        }
+        await objects.delete(name);
+      },
+    },
+    { retentionDays: 90 },
+  );
+  assert.deepEqual(await delayedFailure.cleanup(), { deleted: 30, failed: 1 });
+  assert.equal(attempts, 1);
+  assert.deepEqual(await files.cleanup(), { deleted: 1, failed: 0 });
+
+  // The limit applies to the entire invocation, not just each database claim.
+  await db.execute(sql`insert into storage_file (id, digest, delete_after)
+    select gen_random_uuid(), 'unused', now()-interval '2 days' from generate_series(1, 1001)`);
+  const bulk = fileStorage(
+    db,
+    { ...objects, delete: async () => {} },
+    { retentionDays: 90 },
+  );
+  assert.deepEqual(await bulk.cleanup(), { deleted: 1000, failed: 0 });
+  assert.deepEqual(await bulk.cleanup(), { deleted: 1, failed: 0 });
+  assert.deepEqual(await bulk.cleanup(), { deleted: 0, failed: 0 });
   await files.check();
 }
