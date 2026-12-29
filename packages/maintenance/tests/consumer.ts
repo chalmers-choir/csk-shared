@@ -5,9 +5,11 @@ import {
   type Command,
 } from "@chalmers-choir/maintenance";
 import {
+  checkReuseMs,
   createCheckRunner,
   reportChecks,
   runChecks,
+  smtpCheckPolicy,
 } from "@chalmers-choir/maintenance/checks";
 import {
   describeDiagnostics,
@@ -46,11 +48,21 @@ assert.deepEqual(await runChecks([{ feature: "email" }]), [
 ]);
 
 const runHealth = createCheckRunner([
-  { feature: "database", run: async () => {} },
+  { feature: "database", reuseMs: checkReuseMs, run: async () => {} },
+  {
+    feature: "email",
+    ...smtpCheckPolicy,
+    run: async () => {
+      throw new Error("synthetic error");
+    },
+  },
 ]);
-const [observation] = await runHealth();
+const [observation, email] = await runHealth();
 assert.equal(observation?.state, "ok");
 assert.equal(typeof observation?.checkedAt, "string");
+assert.equal(observation?.reuseMs, 15_000);
+assert.equal(email?.state, "failed");
+assert.equal(email?.reuseMs, 300_000);
 // The packed API accepts the same callable runner for scheduled reporting during migration.
 reportChecks(runHealth, () => {}, { delayMs: 60_000 })();
 const descriptors = describeDiagnostics(

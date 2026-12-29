@@ -1,3 +1,12 @@
+/** Standard success reuse for checks that can safely run frequently. */
+export const checkReuseMs = 15_000;
+
+/** Avoid SMTP authentication throttling, including after a failed login. */
+export const smtpCheckPolicy = {
+  reuseMs: 30 * 60_000,
+  failureReuseMs: 5 * 60_000,
+} as const;
+
 export interface Check {
   /** A fixed name, such as `email`. */
   feature: string;
@@ -10,6 +19,8 @@ export interface Check {
   timeoutMs?: number;
   /** How long `reportChecks` or an on-demand runner repeats a successful result. */
   reuseMs?: number;
+  /** Optional failure cooldown. Ordinary failures are not cached by default. */
+  failureReuseMs?: number;
 }
 
 export type CheckResult =
@@ -102,7 +113,11 @@ export type ObservedCheckResult = Readonly<
         durationMs: number;
         reason: "timeout" | "error";
       }
-  ) & { checkedAt: string }
+  ) & {
+    checkedAt: string;
+    /** Reuse duration for this outcome, if reported by the producing runner. */
+    reuseMs?: number;
+  }
 >;
 
 export interface CheckRunnerOptions {
@@ -114,7 +129,18 @@ export interface CheckRunnerOptions {
 
 // JavaScript timers accept a signed 32-bit millisecond delay.
 const maxTimerMs = 2_147_483_647;
-type CheckObservation = { result: CheckResult; checkedAt: string };
+type CheckObservation = {
+  result: CheckResult;
+  checkedAt: string;
+  reuseMs: number;
+};
+
+function reuseDuration(check: Check, result: CheckResult) {
+  if (result.state === "ok") return check.reuseMs ?? 0;
+  if (result.state === "failed") return check.failureReuseMs ?? 0;
+  return 0;
+}
+
 const logResults = Symbol("logResults");
 
 /** A callable remote-safe reader. Pass the same instance to reportChecks during migration. */
@@ -130,7 +156,8 @@ type CheckState = {
 
 /**
  * Create one app-owned on-demand runner. It schedules nothing between requests. Concurrent calls
- * share each outstanding check, and successful results honor reuseMs without changing checkedAt.
+ * share each outstanding check, and each result honors its configured reuse duration without
+ * changing checkedAt.
  * Authentication and which checks are safe to expose remain the application's responsibility.
  */
 export function createCheckRunner(
@@ -159,6 +186,11 @@ export function createCheckRunner(
       (!Number.isSafeInteger(check.reuseMs) || check.reuseMs < 0)
     )
       throw Error("Invalid check reuseMs");
+    if (
+      check.failureReuseMs !== undefined &&
+      (!Number.isSafeInteger(check.failureReuseMs) || check.failureReuseMs < 0)
+    )
+      throw Error("Invalid check failureReuseMs");
     names.add(check.feature);
     return { check: { ...check } };
   });
@@ -170,14 +202,16 @@ export function createCheckRunner(
     state.cached = undefined;
     const started = startCheck(state.check);
     const result = started.result.then((outcome): CheckObservation => {
+      const reuseMs = reuseDuration(state.check, outcome);
       const observation = {
         result: outcome,
         checkedAt: new Date(now()).toISOString(),
+        reuseMs,
       };
-      if (outcome.state === "ok" && state.check.reuseMs)
+      if (reuseMs)
         state.cached = {
           observation,
-          until: monotonicNow() + state.check.reuseMs,
+          until: monotonicNow() + reuseMs,
         };
       return observation;
     });
@@ -192,14 +226,15 @@ export function createCheckRunner(
 
   const observe = () => Promise.all(states.map(resultOf));
   const read = async (): Promise<ObservedCheckResult[]> =>
-    (await observe()).map(({ result, checkedAt }) =>
+    (await observe()).map(({ result, checkedAt, reuseMs }) =>
       result.state === "failed"
         ? {
             ...result,
             reason: result.reason === "timeout" ? "timeout" : "error",
             checkedAt,
+            reuseMs,
           }
-        : { ...result, checkedAt },
+        : { ...result, checkedAt, reuseMs },
     );
   // The scheduled reporter preserves its existing local result shape/reason codes. Only the public
   // callable reader is intended for a remote endpoint; the reporter bridge is not externally named.
@@ -245,10 +280,11 @@ export function reportChecks(
     const earlier = reusable.get(check);
     if (earlier && performance.now() < earlier.until) return earlier.result;
     const result = await runCheck(check);
-    if (check.reuseMs && result.state === "ok")
+    const reuseMs = reuseDuration(check, result);
+    if (reuseMs)
       reusable.set(check, {
         result,
-        until: performance.now() + check.reuseMs,
+        until: performance.now() + reuseMs,
       });
     return result;
   }

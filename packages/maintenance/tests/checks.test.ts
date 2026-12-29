@@ -2,9 +2,11 @@ import { afterAll, expect, test } from "bun:test";
 import {
   answers,
   CheckError,
+  checkReuseMs,
   createCheckRunner,
   reportChecks,
   runChecks,
+  smtpCheckPolicy,
   type CheckResult,
 } from "../src/checks";
 
@@ -139,6 +141,37 @@ test("reports every round until stopped, and reuses only successes", async () =>
   ]);
 });
 
+test("legacy scheduled reporting honors an explicit failure cooldown", async () => {
+  let calls = 0;
+  let reports = 0;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const stop = reportChecks(
+    [
+      {
+        feature: "email",
+        ...smtpCheckPolicy,
+        run: async () => {
+          calls++;
+          throw new CheckError("down");
+        },
+      },
+    ],
+    () => {
+      if (++reports === 2) {
+        stop();
+        resolve();
+      }
+    },
+    { everyMs: 1, delayMs: 1 },
+  );
+  try {
+    await promise;
+    expect(calls).toBe(1);
+  } finally {
+    stop();
+  }
+});
+
 function fakeClock() {
   let wall = Date.UTC(2026, 0, 1);
   let monotonic = 0;
@@ -186,6 +219,7 @@ test("on-demand rounds coalesce SMTP checks, preserve the observation time and r
       state: "ok",
       durationMs: expect.any(Number),
       checkedAt,
+      reuseMs: 1000,
     },
   ]);
   clock.advance(999);
@@ -231,11 +265,13 @@ test("on-demand failures never cache arbitrary codes or error messages; off is s
       durationMs: expect.any(Number),
       reason: "error",
       checkedAt: new Date(clock.now()).toISOString(),
+      reuseMs: 0,
     },
     {
       feature: "email",
       state: "off",
       checkedAt: new Date(clock.now()).toISOString(),
+      reuseMs: 0,
     },
     {
       feature: "storage",
@@ -243,12 +279,117 @@ test("on-demand failures never cache arbitrary codes or error messages; off is s
       durationMs: expect.any(Number),
       reason: "error",
       checkedAt: new Date(clock.now()).toISOString(),
+      reuseMs: 0,
     },
   ]);
   expect(JSON.stringify(result)).not.toContain(secret);
   expect(JSON.stringify(result)).not.toContain("anotherSecret");
   clock.advance(1);
   expect((await run())[0]?.checkedAt).toBe(new Date(clock.now()).toISOString());
+  expect(calls).toBe(2);
+});
+
+test("ordinary and SMTP observations report their actual reuse lengths", async () => {
+  const clock = fakeClock();
+  let ordinaryCalls = 0;
+  let smtpCalls = 0;
+  const run = createCheckRunner(
+    [
+      {
+        feature: "database",
+        reuseMs: checkReuseMs,
+        run: async () => ordinaryCalls++,
+      },
+      {
+        feature: "email",
+        ...smtpCheckPolicy,
+        run: async () => {
+          if (++smtpCalls === 1) throw new CheckError("smtp_unavailable");
+        },
+      },
+      { feature: "off", ...smtpCheckPolicy },
+    ],
+    clock,
+  );
+  expect(smtpCheckPolicy).toEqual({
+    reuseMs: 1_800_000,
+    failureReuseMs: 300_000,
+  });
+  expect(checkReuseMs).toBe(15_000);
+  const first = await run();
+  expect(first).toMatchObject([
+    { state: "ok", reuseMs: checkReuseMs },
+    {
+      state: "failed",
+      reason: "error",
+      reuseMs: smtpCheckPolicy.failureReuseMs,
+    },
+    { state: "off", reuseMs: 0 },
+  ]);
+
+  clock.advance(checkReuseMs - 1);
+  const second = await run();
+  expect(second[0]).toEqual(first[0]);
+  expect(second[1]).toEqual(first[1]);
+  expect(second[2]?.checkedAt).not.toBe(first[2]?.checkedAt);
+  clock.advance(1);
+  expect((await run())[0]?.checkedAt).toBe(new Date(clock.now()).toISOString());
+  expect(ordinaryCalls).toBe(2);
+  expect(smtpCalls).toBe(1);
+
+  clock.advance(smtpCheckPolicy.failureReuseMs - checkReuseMs - 1);
+  expect((await run())[1]).toEqual(first[1]);
+  clock.advance(1);
+  // Advancing time alone doesn't start work. A new request is required.
+  expect(smtpCalls).toBe(1);
+  const recovered = (await run())[1];
+  expect(recovered).toMatchObject({
+    state: "ok",
+    reuseMs: smtpCheckPolicy.reuseMs,
+    checkedAt: new Date(clock.now()).toISOString(),
+  });
+  expect(smtpCalls).toBe(2);
+  clock.advance(smtpCheckPolicy.reuseMs - 1);
+  expect((await run())[1]).toEqual(recovered);
+  clock.advance(1);
+  expect((await run())[1]?.checkedAt).toBe(new Date(clock.now()).toISOString());
+  expect(smtpCalls).toBe(3);
+});
+
+test("a timed-out SMTP attempt remains cached after it settles until its cooldown ends", async () => {
+  const clock = fakeClock();
+  const stuck = Promise.withResolvers<void>();
+  let calls = 0;
+  const run = createCheckRunner(
+    [
+      {
+        feature: "email",
+        ...smtpCheckPolicy,
+        timeoutMs: 15,
+        run: async () => {
+          if (++calls === 1) await stuck.promise;
+        },
+      },
+    ],
+    clock,
+  );
+  const first = await run();
+  expect(first).toMatchObject([
+    {
+      state: "failed",
+      reason: "timeout",
+      reuseMs: smtpCheckPolicy.failureReuseMs,
+    },
+  ]);
+  stuck.resolve();
+  await Bun.sleep(0);
+  clock.advance(smtpCheckPolicy.failureReuseMs - 1);
+  expect(await run()).toEqual(first);
+  expect(calls).toBe(1);
+  clock.advance(1);
+  expect(await run()).toMatchObject([
+    { state: "ok", reuseMs: smtpCheckPolicy.reuseMs },
+  ]);
   expect(calls).toBe(2);
 });
 
@@ -336,6 +477,11 @@ test("on-demand runner validates duplicate features and timing settings", () => 
   expect(() => createCheckRunner([{ feature: "email", reuseMs: -1 }])).toThrow(
     "reuseMs",
   );
+  for (const failureReuseMs of [-1, 1.5, Infinity]) {
+    expect(() =>
+      createCheckRunner([{ feature: "email", failureReuseMs }]),
+    ).toThrow("failureReuseMs");
+  }
 });
 
 test("legacy scheduled reporting can share one runner with remote reads and retain local reasons", async () => {

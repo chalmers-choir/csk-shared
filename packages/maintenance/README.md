@@ -129,30 +129,42 @@ process.exitCode = await maintenance("My application", target, commands, {
 ```typescript
 import {
   answers,
-  reportChecks,
+  checkReuseMs,
   runChecks,
+  smtpCheckPolicy,
   type Check,
 } from "@chalmers-choir/maintenance/checks";
 
 const checks: Check[] = [
-  { feature: "database", run: () => database.execute("select 1") },
-  { feature: "website", run: answers("https://example.com/api/health") },
+  {
+    feature: "database",
+    run: () => database.execute("select 1"),
+    reuseMs: checkReuseMs,
+  },
+  {
+    feature: "website",
+    run: answers("https://example.com/api/health"),
+    reuseMs: checkReuseMs,
+  },
   // Without `run`, the feature is reported as turned off.
-  { feature: "email", run: mailer && (() => mailer.verify()) },
+  {
+    feature: "email",
+    run: mailer && (() => mailer.verify()),
+    ...smtpCheckPolicy,
+  },
 ];
 
 // Once, in a command:
 const results = await runChecks(checks);
-
-// Every 5 minutes, in the application:
-const stop = reportChecks(checks, (result) =>
-  log.info("feature.checked", result),
-);
 ```
 
 A result has the `feature`, its `state` (`ok`, `failed` or `off`) and `durationMs`. A failure also has a `reason`: `timeout`, the error's code, such as `ECONNREFUSED`, or `error`. Error messages are left out, because they can contain credentials. Throw `new CheckError("keys_differ")` to give your own reason.
 
-Checks run side by side, each for at most `timeoutMs`. They must not change anything or send messages. Set `reuseMs` on one that shouldn't run every round, such as signing in to a mail server. Then `reportChecks` repeats a successful result for that long.
+Checks run side by side, each for at most `timeoutMs`. They must not change anything or send messages.
+For repeated checks, use `checkReuseMs` (15 seconds) for ordinary successful results and
+`smtpCheckPolicy` (30 minutes on success, 5 minutes after failure) for SMTP authentication. The
+opt-in fields `reuseMs` and `failureReuseMs` also support other durations. By default no results are
+cached. `runChecks` always performs a new round, regardless of reuse settings.
 
 ### On-demand feature checks
 
@@ -167,10 +179,12 @@ const observations = await readFeatureHealth();
 ```
 
 The runner schedules nothing between requests. Checks run side by side with their own timeouts. Concurrent
-requests share each outstanding check; successful results are reused for `reuseMs` if configured. Every
-observation has `checkedAt` (UTC ISO timestamp) from the actual outcome, including cached observations.
-A failed check reports only `timeout` or `error`; raw exception messages and codes stay out of the API.
-An absent check is `off`, not healthy.
+requests share each outstanding check. Results are cached individually in memory, with no background
+refresh. Each observation has `checkedAt` (UTC ISO timestamp) from the actual outcome, and its
+`reuseMs` is the reuse duration for that outcome (zero for an uncached failure or `off`). It does not
+reset when a cached result is read. The collector can use that duration to allow for reuse independently
+of the cadence of its own collection rounds. A failed check reports only `timeout` or `error`; raw
+exception messages and codes stay out of the API. An absent check is `off`, not healthy.
 
 If a check ignores abort and continues after its timeout, later requests receive that same timeout observation
 with its original `checkedAt` until the underlying work settles. This keeps callers bounded and prevents a
@@ -179,6 +193,8 @@ Use one on-demand runner per server. While migrating, keep existing logs and avo
 passing the _same runner_ to `reportChecks` instead of the original array:
 
 ```typescript
+import { reportChecks } from "@chalmers-choir/maintenance/checks";
+
 const stop = reportChecks(readFeatureHealth, (result) =>
   log.info("feature.checked", result),
 );
@@ -186,7 +202,8 @@ const stop = reportChecks(readFeatureHealth, (result) =>
 
 Scheduled reporting shares the in-flight work and reuse cache with remote requests, while retaining its
 original result shape and local reason codes. Calling `reportChecks(checks, ...)` with an array remains
-unchanged and independent. Do not replace independent alerts until the direct health polling path has
+independent; it also honors explicitly configured reuse durations. New integrations should use on-demand
+polling, not independent timers. Do not replace independent alerts until the direct health polling path has
 been verified.
 
 ### Describing read-only diagnostics
