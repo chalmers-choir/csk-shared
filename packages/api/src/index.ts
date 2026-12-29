@@ -1,8 +1,22 @@
 import * as oauth from "openid-client";
-import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
+import { createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
 
 type Access = { issuer: string; resource: string; scope: string };
-type Client = Access & { clientId: string; clientSecret: string };
+type Audience = Access & { clientId: string };
+type Client = Audience & { clientSecret: string };
+type Mode = "service" | "delegated";
+const exchangeGrant = "urn:ietf:params:oauth:grant-type:token-exchange";
+const accessTokenType = "urn:ietf:params:oauth:token-type:access_token";
+
+export class TokenVerificationError extends Error {
+  constructor(
+    readonly code: "invalid_token" | "insufficient_scope" | "hub_unavailable",
+  ) {
+    super(code);
+    this.name = "TokenVerificationError";
+  }
+}
+
 type Transport = (url: string, init: RequestInit) => Promise<Response>;
 type Options = { fetch?: Transport };
 
@@ -20,10 +34,17 @@ function secure(value: string) {
   return url;
 }
 
-function settings({ issuer, resource, scope }: Access, options: Options) {
+function settings(
+  { issuer, resource, scope }: Access,
+  options: Options,
+  mode: Mode,
+) {
   const hub = secure(issuer);
   const api = secure(resource);
-  if (!/^api:[\x21\x23-\x5b\x5d-\x7e]+$/.test(scope))
+  if (mode === "delegated") {
+    if (!/^user:(member|admin)\.[a-zA-Z0-9:._-]+$/.test(scope))
+      throw Error("Expected one delegated Hub scope");
+  } else if (!/^api:[\x21\x23-\x5b\x5d-\x7e]+$/.test(scope))
     throw Error("Expected one API scope");
   const send = options.fetch ?? fetch;
   const hubFetch: Transport = (input, init) => {
@@ -43,11 +64,11 @@ function once<T>(load: () => Promise<T>) {
     }));
 }
 
-export function createServiceClient(config: Client, options: Options = {}) {
-  const { clientId, clientSecret, resource, scope, issuer } = config;
+function clientSettings(config: Client, options: Options, mode: Mode) {
+  const { clientId, clientSecret, issuer } = config;
   if (!clientId.trim() || !clientSecret.trim())
     throw Error("Missing Hub credentials");
-  const { hub, api, send, hubFetch } = settings(config, options);
+  const { hub, api, send, hubFetch } = settings(config, options, mode);
   const discover = once(async () => {
     const server = await oauth.discovery(
       hub,
@@ -70,6 +91,60 @@ export function createServiceClient(config: Client, options: Options = {}) {
       throw Error("Unexpected Hub issuer");
     return server;
   });
+  return { discover, api, send };
+}
+
+/** Only Hub may bind an authenticated user to the client. Each login token is single-use. */
+export function createDelegatedClient(config: Client, options: Options = {}) {
+  const { resource, scope } = config;
+  const { discover } = clientSettings(config, options, "delegated");
+  return {
+    consentScope: scope.replace("user:", "user:delegate:"),
+    async exchange(subjectToken: string): Promise<string> {
+      if (
+        typeof subjectToken !== "string" ||
+        !subjectToken ||
+        /\s/.test(subjectToken)
+      )
+        throw Error("Expected a Hub login access token");
+      try {
+        const server = await discover();
+        if (
+          !server
+            .serverMetadata()
+            .grant_types_supported?.includes(exchangeGrant)
+        )
+          throw Error();
+        const start = Date.now();
+        const result = await oauth.genericGrantRequest(server, exchangeGrant, {
+          resource,
+          scope,
+          subject_token: subjectToken,
+          subject_token_type: accessTokenType,
+          requested_token_type: accessTokenType,
+        });
+        if (
+          result.issued_token_type !== accessTokenType ||
+          result.token_type.toLowerCase() !== "bearer" ||
+          result.scope !== scope ||
+          !result.expires_in ||
+          start + result.expires_in * 1000 <= Date.now() ||
+          result.refresh_token !== undefined ||
+          result.id_token !== undefined
+        )
+          throw Error();
+        return result.access_token;
+      } catch {
+        // OAuth error bodies and transport errors may contain credentials.
+        throw Error("Hub token exchange failed");
+      }
+    },
+  };
+}
+
+export function createServiceClient(config: Client, options: Options = {}) {
+  const { resource, scope } = config;
+  const { discover, api, send } = clientSettings(config, options, "service");
   let cached: { value: string; until: number } | undefined;
   let pending: Promise<string> | undefined;
   async function acquire() {
@@ -126,13 +201,10 @@ export function createServiceClient(config: Client, options: Options = {}) {
   };
 }
 
-export function createServiceVerifier(
-  config: Access & { clientId: string },
-  options: Options = {},
-) {
-  const { issuer, resource, scope, clientId } = config;
+function verifier(config: Audience, options: Options, mode: Mode) {
+  const { issuer, resource, clientId } = config;
   if (!clientId.trim()) throw Error("Missing client ID");
-  const { hub, hubFetch } = settings(config, options);
+  const { hub, hubFetch } = settings(config, options, mode);
   const keys = once(async () => {
     const discovery = await hubFetch(
       hub.href.replace(/\/$/, "") + "/.well-known/openid-configuration",
@@ -153,24 +225,83 @@ export function createServiceVerifier(
   });
   return async (authorization: string | null) => {
     const jwt = authorization?.match(/^Bearer ([^\s]+)$/i)?.[1];
-    if (!jwt) throw Error("Missing bearer token");
-    const { payload } = await jwtVerify(jwt, await keys(), {
+    if (!jwt) throw new TokenVerificationError("invalid_token");
+    const keySet = await keys().catch(() => {
+      throw new TokenVerificationError("hub_unavailable");
+    });
+    const { payload } = await jwtVerify(jwt, keySet, {
       issuer,
       audience: resource,
       typ: "at+jwt",
       requiredClaims: ["exp", "iat", "jti"],
+    }).catch((error: unknown) => {
+      if (
+        error instanceof errors.JOSEError &&
+        !(error instanceof errors.JWKSTimeout) &&
+        !(error instanceof errors.JWKSInvalid) &&
+        !(error instanceof errors.JWKInvalid) &&
+        error.code !== errors.JOSEError.code
+      )
+        throw new TokenVerificationError("invalid_token");
+      throw new TokenVerificationError("hub_unavailable");
     });
     if (
       payload.client_id !== clientId ||
-      payload.sub !== clientId ||
       (payload.azp !== undefined && payload.azp !== clientId) ||
-      payload.act !== undefined ||
-      payload.sid !== undefined ||
       payload.cnf !== undefined ||
-      typeof payload.scope !== "string" ||
-      !payload.scope.split(" ").includes(scope)
+      typeof payload.jti !== "string" ||
+      !payload.jti.trim() ||
+      typeof payload.iat !== "number" ||
+      payload.iat > Math.floor(Date.now() / 1000)
     )
-      throw Error("Service access denied");
+      throw new TokenVerificationError("invalid_token");
+    return payload;
+  };
+}
+
+function requireScope(granted: unknown, required: string) {
+  if (typeof granted !== "string" || !granted.split(" ").includes(required))
+    throw new TokenVerificationError("insufficient_scope");
+}
+
+export function createServiceVerifier(config: Audience, options: Options = {}) {
+  const { clientId, scope } = config;
+  const verify = verifier(config, options, "service");
+  return async (authorization: string | null) => {
+    const payload = await verify(authorization);
+    if (
+      payload.sub !== clientId ||
+      payload.act !== undefined ||
+      payload.sid !== undefined
+    )
+      throw new TokenVerificationError("invalid_token");
+    requireScope(payload.scope, scope);
     return { clientId };
+  };
+}
+
+export function createDelegatedVerifier(
+  config: Audience,
+  options: Options = {},
+) {
+  const { clientId, scope } = config;
+  const verify = verifier(config, options, "delegated");
+  return async (authorization: string | null) => {
+    const { sub, act, sid, scope: granted } = await verify(authorization);
+    if (
+      typeof sub !== "string" ||
+      !sub.trim() ||
+      sub === clientId ||
+      typeof sid !== "string" ||
+      !sid.trim() ||
+      typeof act !== "object" ||
+      act === null ||
+      !("sub" in act) ||
+      act.sub !== clientId ||
+      "act" in act
+    )
+      throw new TokenVerificationError("invalid_token");
+    requireScope(granted, scope);
+    return { userId: sub, clientId };
   };
 }
