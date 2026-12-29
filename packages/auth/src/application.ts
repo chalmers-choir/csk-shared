@@ -69,6 +69,22 @@ function validateOrigin(
   );
 }
 
+/** Registered third-party clients select their own origin and one of the CSK Hub issuers. */
+export type LoginClientAuthOptions = ApplicationAuthOptions & {
+  /** Optional extra pin; by default OIDC_ISSUER selects one of CSK Hub's exact issuers. */
+  expectedIssuer?: string;
+  local?: ApplicationAuthOptions["local"] & {
+    /** Explicit HTTPS test issuer, only accepted for an opted-in loopback client. */
+    issuer?: string;
+  };
+};
+
+const hubIssuers = new Set(
+  ["", "staging-", "dev-"].map(
+    (prefix) => "https://" + prefix + "portal." + domain + "/api/auth",
+  ),
+);
+
 type Cookies = ReturnType<typeof createAuthCookies>;
 type SignIn = (
   settings: Parameters<typeof createHubSignIn>[1],
@@ -105,6 +121,61 @@ export function applicationAuth(
 ): ApplicationAuth {
   if (!Object.hasOwn(hosts, repository))
     throw new Error("Unknown auth application");
+  return configureAuth(repository, env, options, (origin, local) =>
+    local ? undefined : validateOrigin(repository, origin, env.ENVIRONMENT),
+  );
+}
+
+/** Bind an independently registered Login Client without assuming a CSK application hostname. */
+export function loginClientAuth(
+  repository: string,
+  env: Env,
+  options: LoginClientAuthOptions & { cookies: "required" },
+): ApplicationAuth & { cookies: Cookies; origin: URL };
+export function loginClientAuth(
+  repository: string,
+  env: Env,
+  options: LoginClientAuthOptions,
+): ApplicationAuth;
+export function loginClientAuth(
+  repository: string,
+  env: Env,
+  options: LoginClientAuthOptions,
+): ApplicationAuth {
+  if (options.expectedIssuer && !hubIssuers.has(options.expectedIssuer))
+    throw new Error("Invalid expectedIssuer");
+  if (options.local?.issuer) parseIssuer(options.local.issuer);
+  return configureAuth(repository, env, options, (origin, local) => {
+    if (!local) {
+      if (!origin) throw new Error("Missing APP_ORIGIN");
+      if (origin.protocol !== "https:" || isLoopbackOrigin(origin))
+        throw new Error("Invalid APP_ORIGIN");
+    }
+    const expected =
+      local && options.local?.issuer
+        ? options.local.issuer
+        : (options.expectedIssuer ?? env.OIDC_ISSUER);
+    if (
+      expected &&
+      !hubIssuers.has(expected) &&
+      !(local && expected === options.local?.issuer)
+    )
+      throw new Error("Unexpected OIDC_ISSUER");
+    return expected;
+  });
+}
+
+function configureAuth(
+  repository: string,
+  env: Env,
+  options: ApplicationAuthOptions,
+  issuerForOrigin: (
+    origin: URL | undefined,
+    local: boolean,
+  ) => string | undefined,
+): ApplicationAuth {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(repository))
+    throw new Error("Invalid auth application namespace");
   const lifetime = validateSessionLifetimeMs(options.sessionLifetimeMs);
   const localTier =
     !env.ENVIRONMENT || ["development", "test"].includes(env.ENVIRONMENT);
@@ -132,9 +203,7 @@ export function applicationAuth(
   const local =
     !!options.local &&
     ((localRuntime && (!origin || localOrigin)) || disposable);
-  const expectedIssuer = local
-    ? undefined
-    : validateOrigin(repository, origin, env.ENVIRONMENT);
+  const expectedIssuer = issuerForOrigin(origin, local);
   const hubRequired = (local ? options.local!.hub : options.hub) === "required";
   const hubSupplied = oidcSettings.some((name) => !!env[name]);
 

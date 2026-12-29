@@ -32,6 +32,27 @@ export type LogoutEvent = {
   issuedAt: number;
 };
 
+/** Keep replay markers until a token's final accepted second has elapsed. */
+export function logoutEventExpiry(event: LogoutEvent, now: number) {
+  const text = (value: unknown) =>
+    typeof value === "string" && value.length > 0;
+  const second = Math.floor(now / 1000) * 1000;
+  const expiresAt = event.issuedAt + (logoutMaxAge + clockTolerance + 1) * 1000;
+  if (
+    !text(event.issuer) ||
+    !text(event.jti) ||
+    (event.subject !== undefined && !text(event.subject)) ||
+    (event.sid !== undefined && !text(event.sid)) ||
+    (!event.subject && !event.sid) ||
+    !Number.isSafeInteger(event.issuedAt) ||
+    event.issuedAt % 1000 !== 0 ||
+    event.issuedAt > second + clockTolerance * 1000 ||
+    now >= expiresAt
+  )
+    throw new Error("Invalid or expired back-channel logout event");
+  return expiresAt;
+}
+
 export function logoutVerifier(
   settings: Pick<HubConfig, "expectedIssuer" | "clientId">,
   key: JWTVerifyGetKey,
@@ -74,13 +95,15 @@ export function logoutVerifier(
       !Number.isSafeInteger(payload.iat)
     )
       throw new Error("Invalid back-channel logout claims");
-    return {
+    const logout = {
       issuer: settings.expectedIssuer,
       ...(payload.sub ? { subject: payload.sub } : {}),
       ...(typeof payload.sid === "string" ? { sid: payload.sid } : {}),
       jti: payload.jti,
       issuedAt: payload.iat! * 1000,
     };
+    logoutEventExpiry(logout, now());
+    return logout;
   };
 }
 

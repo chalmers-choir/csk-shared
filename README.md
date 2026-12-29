@@ -6,7 +6,7 @@ Reusable TypeScript packages for Chalmers Sångkör applications.
 
 ### [Auth](packages/auth)
 
-Hub sign-in, session cookies and back-channel logout verification for applications.
+Hub sign-in, session cookies, shared PostgreSQL sessions and opt-in back-channel logout for applications.
 
 ### [Logging](packages/logging)
 
@@ -38,7 +38,7 @@ bun run test:package
 bun audit
 ```
 
-`test:package` installs the packed archives in an empty project and runs each package's `tests/consumer.ts` against them. It needs network access. CI runs all of these checks, with `format:check` in place of `format`.
+`test:package` installs the packed archives in an empty project and runs each package's `tests/consumer.ts` against them. It needs network access. CI runs all of these checks, with `format:check` in place of `format`. Run `pg_virtualenv bun run test:package --auth-db` to include the PostgreSQL session contract against the packed auth archive.
 
 ### Try a change in an application
 

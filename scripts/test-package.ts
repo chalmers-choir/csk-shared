@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import root from "../package.json";
+import auth from "../packages/auth/package.json";
 
 const workspace = join(import.meta.dir, "..");
 const project = mkdtempSync(join(tmpdir(), "csk-shared-consumer-"));
@@ -44,6 +45,14 @@ try {
     consumers.push(name);
   }
 
+  if (process.argv.includes("--auth-db")) {
+    cpSync(
+      join(workspace, "packages/auth/tests/database.ts"),
+      join(project, "auth-db.ts"),
+    );
+    consumers.push("auth-db.ts");
+  }
+
   const { "@types/bun": types, typescript } = root.devDependencies;
   writeFileSync(
     join(project, "package.json"),
@@ -51,14 +60,20 @@ try {
       private: true,
       type: "module",
       dependencies,
-      devDependencies: { "@types/bun": types, typescript },
+      devDependencies: {
+        "@types/bun": types,
+        typescript,
+        ...auth.devDependencies,
+      },
     }),
   );
   cpSync(join(workspace, "tsconfig.json"), join(project, "tsconfig.json"));
   run("bun", "install");
   run("bun", "run", "tsc");
   for (const consumer of consumers) run("bun", consumer);
-  console.log("Installed and ran " + consumers.length + " packages");
+  console.log(
+    "Installed the archives and ran " + consumers.length + " consumer checks",
+  );
 } finally {
   rmSync(project, { recursive: true, force: true });
 }
