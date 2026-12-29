@@ -26,13 +26,17 @@ export const sessionDigest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 const validToken = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
-type Cookies = ReturnType<typeof createAuthCookies>;
+type Cookies = Omit<
+  ReturnType<typeof createAuthCookies>,
+  "sessionLifetimeMs"
+> & { sessionLifetimeMs?: number };
 
 export function databaseSessions<T>(
   store: SessionStore<T>,
   cookies: Cookies,
   now = Date.now,
 ) {
+  const lifetime = cookies.sessionLifetimeMs ?? sessionLifetimeMs;
   return {
     async start(data: T, identity?: HubIdentity) {
       const issuedAt = now();
@@ -40,7 +44,7 @@ export function databaseSessions<T>(
         data,
         identity,
         issuedAt,
-        expiresAt: issuedAt + sessionLifetimeMs,
+        expiresAt: issuedAt + lifetime,
       };
       const token = sessionToken();
       const cookie = cookies.set(
@@ -59,7 +63,7 @@ export function databaseSessions<T>(
         !session ||
         session.issuedAt > now() ||
         session.expiresAt <= now() ||
-        session.expiresAt > session.issuedAt + sessionLifetimeMs ||
+        session.expiresAt > session.issuedAt + lifetime ||
         session.issuedAt !== decoded.issuedAt
       )
         return undefined;
@@ -74,12 +78,13 @@ export function databaseSessions<T>(
   };
 }
 
-/** For CSK Ops only: authenticated but readable cookie, no individual early revocation. */
+/** For cookie-only clients: authenticated but readable cookie, no individual early revocation. */
 export function cookieSessions<T>(
   cookies: Cookies,
   validate: (value: unknown) => value is T,
   now = Date.now,
 ) {
+  const lifetime = cookies.sessionLifetimeMs ?? sessionLifetimeMs;
   return {
     async start(data: T) {
       const issuedAt = now();
@@ -91,7 +96,7 @@ export function cookieSessions<T>(
       return {
         data,
         issuedAt,
-        expiresAt: issuedAt + sessionLifetimeMs,
+        expiresAt: issuedAt + lifetime,
         cookie,
       };
     },
@@ -100,7 +105,7 @@ export function cookieSessions<T>(
       return (
         decoded && {
           ...decoded,
-          expiresAt: decoded.issuedAt + sessionLifetimeMs,
+          expiresAt: decoded.issuedAt + lifetime,
         }
       );
     },
