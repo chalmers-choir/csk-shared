@@ -150,7 +150,6 @@ async function exerciseLoginClient<
   // Opt in by verifying an authenticated logout message, then passing the event to the same store.
   const second = await login();
   const secondCookie = cookies.read("session", second.cookie);
-  await Bun.sleep(1000 - (Date.now() % 1000));
   const token = await new SignJWT({
     iss: issuer,
     aud: "member-app",
@@ -247,7 +246,11 @@ async function exercise<
     });
     const local = await sessions.start(data);
 
-    // A real, signed back-channel token from a fixture provider.
+    // A real, signed back-channel token from a fixture provider. JWT iat has
+    // second precision; sessions created within that same second must be revoked.
+    now += 200;
+    const sameSecond = await sessions.start(data, identity);
+    now += 600;
     const { privateKey, publicKey } = await generateKeyPair("ES256");
     const verifier = logoutVerifier(
       { expectedIssuer: identity.issuer, clientId: "app" },
@@ -261,7 +264,7 @@ async function exercise<
       sub: identity.subject,
       sid: identity.sid,
       jti: "fixture-jti",
-      iat: now / 1000,
+      iat: Math.floor(now / 1000),
       events: { [logoutEventName]: {} },
     })
       .setProtectedHeader({ alg: "ES256" })
@@ -272,6 +275,7 @@ async function exercise<
       sessions.revokeFromHub(event),
     ]);
     assert.equal(await read(tokenSession), undefined);
+    assert.equal(await read(sameSecond), undefined);
     await assert.rejects(
       db.execute(
         sql`insert into example_session_data values (${sessionDigest(tokenSession.token)})`,
@@ -283,7 +287,7 @@ async function exercise<
     assert.equal(marker?.jtiDigest, sessionDigest(event.jti));
     assert.equal(JSON.stringify(marker).includes(event.jti), false);
 
-    now += 1000;
+    now = event.issuedAt + 1000; // exact next-second boundary
     const later = await sessions.start(data, identity);
     await sessions.revokeFromHub(event); // retries must not revoke a newer session
     assert.ok(await read(later));
@@ -348,6 +352,8 @@ async function exercise<
     // Competing insert and logout, using a distinct identity and real concurrent transactions.
     const raceIdentity = { ...identity, sid: "race" };
     const raceDigest = sessionDigest(sessionToken());
+    const raceSecond = now;
+    now += 200;
     const race = await Promise.allSettled([
       store.insert(raceDigest, {
         data,
@@ -359,7 +365,7 @@ async function exercise<
         issuer: raceIdentity.issuer,
         sid: raceIdentity.sid,
         jti: "race",
-        issuedAt: now,
+        issuedAt: raceSecond,
       }),
     ]);
     assert.equal(race[1]?.status, "fulfilled");
@@ -373,6 +379,9 @@ async function exercise<
       }),
       /logged out/,
     );
+    now = raceSecond + 1000;
+    const postRace = await sessions.start(data, raceIdentity);
+    assert.ok(await read(postRace));
     await assert.rejects(
       store.revokeFromHub({ ...event, issuedAt: now + 60000 }),
       /expired|invalid/i,

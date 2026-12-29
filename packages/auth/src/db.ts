@@ -4,6 +4,7 @@ import {
   gt,
   gte,
   isNull,
+  lt,
   lte,
   or,
   sql,
@@ -152,7 +153,11 @@ export function postgresSessions<
           .where(
             and(
               eq(logoutEvents.issuer, identity.issuer),
-              gte(logoutEvents.issuedAt, row.issuedAt),
+              // Logout iat has second precision: include the whole issuance second.
+              gte(
+                logoutEvents.issuedAt,
+                new Date(Math.floor(session.issuedAt / 1000) * 1000),
+              ),
               or(
                 isNull(logoutEvents.subject),
                 eq(logoutEvents.subject, identity.subject),
@@ -242,7 +247,7 @@ export function postgresSessions<
               event.sid === undefined
                 ? undefined
                 : eq(authSessions.sid, event.sid),
-              lte(authSessions.issuedAt, new Date(event.issuedAt)),
+              lt(authSessions.issuedAt, new Date(event.issuedAt + 1000)),
             ),
           );
       });
