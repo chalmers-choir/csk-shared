@@ -4,7 +4,16 @@ import {
   targetLabel,
   type Command,
 } from "@chalmers-choir/maintenance";
-import { runChecks } from "@chalmers-choir/maintenance/checks";
+import {
+  createCheckRunner,
+  reportChecks,
+  runChecks,
+} from "@chalmers-choir/maintenance/checks";
+import {
+  describeDiagnostics,
+  diagnosticResult,
+  diagnosticUnavailable,
+} from "@chalmers-choir/maintenance/diagnostics";
 
 const calls: string[] = [];
 const commands: Command[] = [
@@ -35,3 +44,35 @@ assert.deepEqual(calls, ["status", "cache clear"]);
 assert.deepEqual(await runChecks([{ feature: "email" }]), [
   { feature: "email", state: "off" },
 ]);
+
+const runHealth = createCheckRunner([
+  { feature: "database", run: async () => {} },
+]);
+const [observation] = await runHealth();
+assert.equal(observation?.state, "ok");
+assert.equal(typeof observation?.checkedAt, "string");
+// The packed API accepts the same callable runner for scheduled reporting during migration.
+reportChecks(runHealth, () => {}, { delayMs: 60_000 })();
+const descriptors = describeDiagnostics(
+  [
+    {
+      id: "storage",
+      label: "Storage",
+      description: "Managed storage counts",
+      effect: "read",
+      environments: ["staging"],
+    },
+  ],
+  "staging",
+);
+assert.equal(descriptors.length, 1);
+assert.deepEqual(descriptors[0]?.parameters, []);
+assert.deepEqual(
+  diagnosticResult({ count: 0, bytes: null }, () => 0),
+  {
+    state: "partial",
+    checkedAt: "1970-01-01T00:00:00.000Z",
+    values: { count: 0, bytes: null },
+  },
+);
+assert.equal(diagnosticUnavailable().state, "unavailable");

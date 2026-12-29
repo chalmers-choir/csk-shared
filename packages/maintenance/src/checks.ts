@@ -8,7 +8,7 @@ export interface Check {
   run?: (signal: AbortSignal) => PromiseLike<unknown>;
   /** Defaults to 10 seconds. */
   timeoutMs?: number;
-  /** How long `reportChecks` repeats a successful result before it runs the check again. */
+  /** How long `reportChecks` or an on-demand runner repeats a successful result. */
   reuseMs?: number;
 }
 
@@ -40,12 +40,16 @@ function reasonFor(error: unknown): string {
   return "error";
 }
 
-async function runCheck({
-  feature,
-  run,
-  timeoutMs = 10_000,
-}: Check): Promise<CheckResult> {
-  if (!run) return { feature, state: "off" };
+type RunningCheck = { result: Promise<CheckResult>; settled: Promise<void> };
+
+// The outcome is bounded by a timeout. The work's separate settlement matters for on-demand
+// callers: an adapter that ignores abort must not be started again while the first call is stuck.
+function startCheck({ feature, run, timeoutMs = 10_000 }: Check): RunningCheck {
+  if (!run)
+    return {
+      result: Promise.resolve({ feature, state: "off" }),
+      settled: Promise.resolve(),
+    };
   const started = performance.now();
   const durationMs = () => Math.round(performance.now() - started);
   const controller = new AbortController();
@@ -56,24 +60,153 @@ async function runCheck({
       controller.abort();
     }, timeoutMs);
   });
-  try {
-    await Promise.race([(async () => run(controller.signal))(), timeout]);
-    return { feature, state: "ok", durationMs: durationMs() };
-  } catch (error) {
-    return {
-      feature,
-      state: "failed",
-      durationMs: durationMs(),
-      reason: reasonFor(error),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+  const work = (async () => run(controller.signal))();
+  const settled = work.then(
+    () => undefined,
+    () => undefined,
+  );
+  const result = (async (): Promise<CheckResult> => {
+    try {
+      await Promise.race([work, timeout]);
+      return { feature, state: "ok", durationMs: durationMs() };
+    } catch (error) {
+      return {
+        feature,
+        state: "failed",
+        durationMs: durationMs(),
+        reason: reasonFor(error),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+  return { result, settled };
+}
+
+function runCheck(check: Check): Promise<CheckResult> {
+  return startCheck(check).result;
 }
 
 /** Runs every check side by side. One that fails or hangs doesn't affect the others. */
 export function runChecks(checks: readonly Check[]) {
   return Promise.all(checks.map(runCheck));
+}
+
+/** Remote observations deliberately expose only generic failure reasons, not error messages/codes. */
+export type ObservedCheckResult = Readonly<
+  (
+    | Exclude<CheckResult, { state: "failed" }>
+    | {
+        feature: string;
+        state: "failed";
+        durationMs: number;
+        reason: "timeout" | "error";
+      }
+  ) & { checkedAt: string }
+>;
+
+export interface CheckRunnerOptions {
+  /** Wall clock for the actual observation timestamp. */
+  now?: () => number;
+  /** Monotonic clock for reuse expiry. */
+  monotonicNow?: () => number;
+}
+
+// JavaScript timers accept a signed 32-bit millisecond delay.
+const maxTimerMs = 2_147_483_647;
+type CheckObservation = { result: CheckResult; checkedAt: string };
+const logResults = Symbol("logResults");
+
+/** A callable remote-safe reader. Pass the same instance to reportChecks during migration. */
+export type CheckRunner = (() => Promise<ObservedCheckResult[]>) & {
+  [logResults]: () => Promise<CheckResult[]>;
+};
+
+type CheckState = {
+  check: Check;
+  inFlight?: Promise<CheckObservation>;
+  cached?: { observation: CheckObservation; until: number };
+};
+
+/**
+ * Create one app-owned on-demand runner. It schedules nothing between requests. Concurrent calls
+ * share each outstanding check, and successful results honor reuseMs without changing checkedAt.
+ * Authentication and which checks are safe to expose remain the application's responsibility.
+ */
+export function createCheckRunner(
+  checks: readonly Check[],
+  {
+    now = Date.now,
+    monotonicNow = () => performance.now(),
+  }: CheckRunnerOptions = {},
+): CheckRunner {
+  const names = new Set<string>();
+  const states: CheckState[] = checks.map((check) => {
+    if (
+      !/^[a-z][a-z0-9-]{0,63}$/.test(check.feature) ||
+      names.has(check.feature)
+    )
+      throw Error("Invalid or duplicate check feature");
+    if (
+      check.timeoutMs !== undefined &&
+      (!Number.isSafeInteger(check.timeoutMs) ||
+        check.timeoutMs < 1 ||
+        check.timeoutMs > maxTimerMs)
+    )
+      throw Error("Invalid check timeoutMs");
+    if (
+      check.reuseMs !== undefined &&
+      (!Number.isSafeInteger(check.reuseMs) || check.reuseMs < 0)
+    )
+      throw Error("Invalid check reuseMs");
+    names.add(check.feature);
+    return { check: { ...check } };
+  });
+
+  function resultOf(state: CheckState): Promise<CheckObservation> {
+    if (state.inFlight) return state.inFlight;
+    if (state.cached && monotonicNow() < state.cached.until)
+      return Promise.resolve(state.cached.observation);
+    state.cached = undefined;
+    const started = startCheck(state.check);
+    const result = started.result.then((outcome): CheckObservation => {
+      const observation = {
+        result: outcome,
+        checkedAt: new Date(now()).toISOString(),
+      };
+      if (outcome.state === "ok" && state.check.reuseMs)
+        state.cached = {
+          observation,
+          until: monotonicNow() + state.check.reuseMs,
+        };
+      return observation;
+    });
+    state.inFlight = result;
+    // A timeout returns immediately. Keep its completed observation until the underlying task
+    // settles: callers can identify stale checkedAt, without waiting indefinitely or stacking work.
+    void Promise.allSettled([result, started.settled]).then(() => {
+      state.inFlight = undefined;
+    });
+    return result;
+  }
+
+  const observe = () => Promise.all(states.map(resultOf));
+  const read = async (): Promise<ObservedCheckResult[]> =>
+    (await observe()).map(({ result, checkedAt }) =>
+      result.state === "failed"
+        ? {
+            ...result,
+            reason: result.reason === "timeout" ? "timeout" : "error",
+            checkedAt,
+          }
+        : { ...result, checkedAt },
+    );
+  // The scheduled reporter preserves its existing local result shape/reason codes. Only the public
+  // callable reader is intended for a remote endpoint; the reporter bridge is not externally named.
+  return Object.assign(read, {
+    [logResults]: async () =>
+      (await observe()).map(({ result }) => ({ ...result })),
+  });
 }
 
 /** Checks that an address answers with a successful status. */
@@ -97,10 +230,10 @@ export interface ReportOptions {
 
 /**
  * Runs the checks in the background and passes on each result. Returns a function that stops it.
- * Doesn't keep the process running.
+ * Doesn't keep the process running. Pass a CheckRunner to share its in-flight work and cache.
  */
 export function reportChecks(
-  checks: readonly Check[],
+  checks: readonly Check[] | CheckRunner,
   report: (result: CheckResult) => void,
   { everyMs = 300_000, delayMs = 30_000 }: ReportOptions = {},
 ) {
@@ -121,7 +254,10 @@ export function reportChecks(
   }
 
   async function round() {
-    const results = await Promise.all(checks.map(resultOf));
+    const results =
+      typeof checks === "function"
+        ? await checks[logResults]()
+        : await Promise.all(checks.map(resultOf));
     if (stopped) return;
     schedule(everyMs);
     for (const result of results) report(result);
