@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { applicationRuntime } from "@chalmers-choir/runtime";
 import { applicationStorage, storageConfig, memoryStorage } from "../src";
 const config = {
   S3_ENDPOINT: "http://localhost:3900",
@@ -189,4 +190,173 @@ test("deployed bindings stay strict even when local storage is optional", () => 
       { local: "optional" },
     ),
   ).toThrow("S3_ENDPOINT");
+});
+
+test("first-party runtime supplies canonical deployed origin and tier, including website apex", () => {
+  for (const [ENVIRONMENT, prefix, website] of [
+    ["development", "dev-", "dev."],
+    ["staging", "staging-", "staging."],
+    ["production", "", ""],
+  ]) {
+    const env = {
+      NODE_ENV: "production",
+      APP_VERSION: "1.0.0",
+      ENVIRONMENT,
+      APP_ORIGIN: "https://" + prefix + "portal.chalmerssangkor.se",
+    };
+    const runtime = applicationRuntime("csk-hub", env, { disposable: true });
+    const options = { runtime, local: "optional" } as const;
+    // The storage settings are independent; no second origin/tier parser runs.
+    const storageEnv = {
+      ...config,
+      NODE_ENV: "production",
+      S3_ENDPOINT: "https://" + prefix + "s3.chalmerssangkor.se",
+      S3_BUCKET: "csk-hub",
+    };
+    expect(
+      applicationStorage("csk-hub", storageEnv, options)?.inventory,
+    ).toBeFunction();
+    expect(() => applicationStorage("csk-hub", {}, options)).toThrow(
+      "S3_ENDPOINT",
+    );
+    expect(() =>
+      applicationStorage(
+        "csk-bookie",
+        { ...storageEnv, S3_BUCKET: "csk-bookie" },
+        options,
+      ),
+    ).toThrow("application");
+    for (const invalid of [
+      { S3_ENDPOINT: "http://127.0.0.1:3900" },
+      { S3_ENDPOINT: "http://garage:3900" },
+      {
+        S3_ENDPOINT:
+          "https://" +
+          (prefix === "dev-" ? "staging-" : "dev-") +
+          "s3.chalmerssangkor.se",
+      },
+      { S3_BUCKET: "fixture-local" },
+      { S3_REGION: "other" },
+    ])
+      expect(() =>
+        applicationStorage("csk-hub", { ...storageEnv, ...invalid }, options),
+      ).toThrow();
+    const websiteRuntime = applicationRuntime("chalmers-sangkor", {
+      ...env,
+      APP_ORIGIN: "https://" + website + "chalmerssangkor.se",
+    });
+    expect(
+      applicationStorage(
+        "chalmers-sangkor",
+        { ...storageEnv, S3_BUCKET: "chalmers-sangkor" },
+        { runtime: websiteRuntime, local: "required" },
+      ).inventory,
+    ).toBeFunction();
+  }
+});
+
+test("runtime does not itself grant local Garage access", () => {
+  const runtime = applicationRuntime("csk-bookie", { NODE_ENV: "development" });
+  const options = { runtime, local: "optional" } as const;
+  const env = {
+    NODE_ENV: "development",
+    ...config,
+    S3_BUCKET: "csk-bookie-local",
+  };
+  expect(applicationStorage("csk-bookie", {}, options)).toBeUndefined();
+  expect(
+    applicationStorage("csk-bookie", env, options)?.inventory,
+  ).toBeFunction();
+  for (const invalid of [
+    { S3_ENDPOINT: "http://garage:3900" },
+    { S3_ENDPOINT: "http://garage:3901" },
+    { S3_ENDPOINT: "http://untrusted:3900" },
+    { S3_ENDPOINT: "https://localhost:3900" },
+    { S3_BUCKET: "csk-bookie" },
+    { S3_REGION: "other" },
+    { S3_ACCESS_KEY_ID: "" },
+  ])
+    expect(() =>
+      applicationStorage("csk-bookie", { ...env, ...invalid }, options),
+    ).toThrow();
+  const testRuntime = applicationRuntime("csk-bookie", { NODE_ENV: "test" });
+  expect(
+    applicationStorage(
+      "csk-bookie",
+      {},
+      { runtime: testRuntime, local: "optional" },
+    ),
+  ).toBeUndefined();
+  expect(() =>
+    applicationStorage(
+      "csk-bookie",
+      { ...env, S3_ENDPOINT: "http://garage:3900" },
+      { runtime: testRuntime, local: "required" },
+    ),
+  ).toThrow("S3_ENDPOINT");
+  expect(() =>
+    applicationStorage(
+      "csk-bookie",
+      { ...env, NODE_ENV: "production" },
+      options,
+    ),
+  ).toThrow("runtime");
+  expect(() =>
+    applicationStorage(
+      "csk-bookie",
+      { ...env, NODE_ENV: "production" },
+      { runtime: testRuntime, local: "required" },
+    ),
+  ).toThrow("APP_ORIGIN");
+});
+
+test("explicitly disposable production-image fixtures need storage and loopback origin for private Compose Garage", () => {
+  const env = {
+    NODE_ENV: "production",
+    ENVIRONMENT: "test",
+    APP_ORIGIN: "http://localhost:3000",
+  };
+  expect(() => applicationRuntime("csk-hub", env)).toThrow("ENVIRONMENT");
+  const runtime = applicationRuntime("csk-hub", env, { disposable: true });
+  const options = { runtime, local: "optional" } as const;
+  expect(() =>
+    applicationStorage("csk-hub", { NODE_ENV: "production" }, options),
+  ).toThrow("S3_ENDPOINT");
+  for (const S3_ENDPOINT of [
+    "http://127.0.0.1:3900",
+    "http://[::1]:3900",
+    "http://garage:3900",
+  ]) {
+    expect(
+      applicationStorage(
+        "csk-hub",
+        { ...env, ...config, S3_ENDPOINT, S3_BUCKET: "fixture-example" },
+        options,
+      )?.inventory,
+    ).toBeFunction();
+  }
+  expect(() =>
+    applicationStorage(
+      "csk-hub",
+      {
+        ...env,
+        ...config,
+        S3_ENDPOINT: "http://garage:3901",
+        S3_BUCKET: "fixture-example",
+      },
+      options,
+    ),
+  ).toThrow("S3_ENDPOINT");
+  expect(() =>
+    applicationStorage(
+      "csk-hub",
+      {
+        ...env,
+        ...config,
+        S3_ENDPOINT: "http://garage:3900",
+        S3_BUCKET: "csk-hub",
+      },
+      options,
+    ),
+  ).toThrow("S3_BUCKET");
 });
