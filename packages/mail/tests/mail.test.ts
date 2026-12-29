@@ -32,9 +32,28 @@ function setup(
   return mail;
 }
 
-test("disabled startup exposes no operation that can acknowledge a ticket", () => {
-  for (const config of [{}, { ...env, EMAIL_MODE: "log" }])
-    expect(createMail({ env: config })).toEqual({ enabled: false });
+test("disabled sends never contact the transport or report acceptance", async () => {
+  let calls = 0;
+  const transport = {
+    async verify() {
+      calls++;
+      return true;
+    },
+    async sendMail() {
+      calls++;
+      return receipt;
+    },
+  };
+  for (const config of [{}, { ...env, EMAIL_MODE: "log" }]) {
+    const mail = createMail({ env: config, transport });
+    expect(mail.enabled).toBe(false);
+    expect(await mail.send(message)).toEqual({ status: "disabled" });
+    expect(await mail.sendBatch([message, message])).toEqual([
+      { status: "fulfilled", value: { status: "disabled" } },
+      { status: "fulfilled", value: { status: "disabled" } },
+    ]);
+  }
+  expect(calls).toBe(0);
 });
 
 test("invalid configuration fails before connecting", () => {
@@ -105,7 +124,10 @@ test("preserves message fields and ignores app-specific or transport fields", as
     from: "other@example.test",
     bcc: "other@example.test",
   };
-  expect(await mail.send(ticket)).toEqual({ messageId: "id" });
+  expect(await mail.send(ticket)).toEqual({
+    status: "accepted",
+    messageId: "id",
+  });
   expect(seen).toEqual([{ ...message, from: env.SMTP_FROM }]);
 });
 

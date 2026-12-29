@@ -19,11 +19,13 @@ const mail = createMail({
     },
   },
 });
+const message = {
+  to: "member@example.test",
+  subject: "Welcome",
+  text: "Hello",
+};
+const send: SendMail = createMail({ env: {} }).send;
+assert.deepEqual(await send(message), { status: "disabled" });
 assert(mail.enabled);
 await mail.verify();
-const send: SendMail = mail.send;
-assert.equal(
-  (await send({ to: "member@example.test", subject: "Welcome", text: "Hello" }))
-    .messageId,
-  "test",
-);
+assert.equal((await mail.send(message)).messageId, "test");

@@ -25,19 +25,42 @@ export interface MailTransport {
   }>;
 }
 
-export type SendMail = (message: Message) => Promise<{ messageId: string }>;
+type Accepted = { status: "accepted"; messageId: string };
+type Disabled = { status: "disabled" };
+export type SendResult = Accepted | Disabled;
+export type SendMail<T extends SendResult = SendResult> = (
+  message: Message,
+) => Promise<T>;
+
+interface Sender<T extends SendResult> {
+  send: SendMail<T>;
+  sendBatch(
+    messages: readonly Message[],
+    concurrency?: number,
+  ): Promise<PromiseSettledResult<T>[]>;
+}
 
 export type Mail =
-  | { enabled: false }
-  | {
-      enabled: true;
-      verify(): Promise<void>;
-      send: SendMail;
-      sendBatch(
-        messages: readonly Message[],
-        concurrency?: number,
-      ): Promise<PromiseSettledResult<{ messageId: string }>[]>;
-    };
+  | (Sender<Disabled> & { enabled: false })
+  | (Sender<Accepted> & { enabled: true; verify(): Promise<void> });
+
+function batchSender<T extends SendResult>(
+  send: SendMail<T>,
+): Sender<T>["sendBatch"] {
+  return async (messages, concurrency = 5) => {
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1)
+      throw new RangeError("Expected positive integer concurrency");
+    const results: PromiseSettledResult<T>[] = [];
+    for (let i = 0; i < messages.length; i += concurrency) {
+      results.push(
+        ...(await Promise.allSettled(
+          messages.slice(i, i + concurrency).map(send),
+        )),
+      );
+    }
+    return results;
+  };
+}
 
 export function createMail({
   env = process.env,
@@ -47,10 +70,13 @@ export function createMail({
   transport?: MailTransport;
 } = {}): Mail {
   const config = settings(env);
-  if (!config) return { enabled: false };
+  if (!config) {
+    const send: SendMail<Disabled> = async () => ({ status: "disabled" });
+    return { enabled: false, send, sendBatch: batchSender(send) };
+  }
   const { from, options } = config;
   const client = transport ?? smtp(options);
-  const send: SendMail = async ({
+  const send: SendMail<Accepted> = async ({
     to,
     replyTo,
     subject,
@@ -82,7 +108,7 @@ export function createMail({
     }
     if (info.rejected.length || !info.accepted.length)
       throw new MailError("recipient_rejected");
-    return { messageId: info.messageId };
+    return { status: "accepted", messageId: info.messageId };
   };
   return {
     enabled: true,
@@ -94,19 +120,7 @@ export function createMail({
         throw failure(error);
       }
     },
-    async sendBatch(messages, concurrency = 5) {
-      if (!Number.isSafeInteger(concurrency) || concurrency < 1)
-        throw new RangeError("Expected positive integer concurrency");
-      const results: PromiseSettledResult<{ messageId: string }>[] = [];
-      for (let i = 0; i < messages.length; i += concurrency) {
-        results.push(
-          ...(await Promise.allSettled(
-            messages.slice(i, i + concurrency).map(send),
-          )),
-        );
-      }
-      return results;
-    },
+    sendBatch: batchSender(send),
   };
 }
 
