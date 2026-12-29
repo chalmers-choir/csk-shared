@@ -4,6 +4,10 @@ Reusable TypeScript packages for Chalmers Sångkör applications.
 
 ## Available packages
 
+### [API](packages/api)
+
+Service tokens and authenticated requests between CSK servers.
+
 ### [Auth](packages/auth)
 
 Hub sign-in, session cookies, shared PostgreSQL sessions and opt-in back-channel logout for applications.
