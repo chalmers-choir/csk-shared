@@ -95,6 +95,23 @@ Register `files.check` as a read-only storage feature check. It checks bucket ac
 five live objects in rotation, not whether retired files await the next cleanup. A sample cannot
 establish full integrity. Keep database health separate.
 
+Call `files.diagnostics()` from an authorized, read-only application command to report managed
+row counts at one database statement's cutoff. `live` rows are published; `nonLive` rows are
+retired or unpublished. Non-live rows partition into `awaitingEligibility` (future deadline),
+`eligible` (due and not retry-deferred), and `retryDeferred` (due but a cleanup claim or failed
+delete deferred retry). The schema cannot distinguish retired from abandoned upload intents,
+or failures from in-flight cleanup claims; these are not failure counters.
+
+Pass `{ scanInventory: true }` to include an explicit bucket listing (up to ten pages of 100
+objects). It compares canonical managed file keys with database rows and returns aggregate
+counts and bytes: `total`, `live`, `nonLive`, `unmatched` (managed-shaped keys without a
+matching row), and `unmanaged` (other keys). No keys or file contents leave the diagnostic.
+A complete scan is still approximate because inventory and database reads are not atomic
+with concurrent uploads or cleanup. Partial scans give observed subtotals only; unavailable
+or unrequested inventory is not zero usage. Do not automatically delete unmatched objects.
+The diagnostic performs no writes and starts no scheduler. The application's authorization
+and operational timeout remain its responsibility.
+
 ## Configuration
 
 Deployment supplies ENVIRONMENT (development, staging or production), S3_ENDPOINT, S3_REGION,
