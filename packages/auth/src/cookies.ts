@@ -1,21 +1,29 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { loginLifetimeMs, sessionLifetimeMs } from "./config";
+import {
+  isLoopbackOrigin,
+  loginLifetimeMs,
+  validateSessionLifetimeMs,
+} from "./config";
 
 export type CookiePurpose = "login" | "session";
 
 export function createAuthCookies(
-  settings: { origin: URL; cookieSecret: string; repository: string },
+  settings: {
+    origin: URL;
+    cookieSecret: string;
+    repository: string;
+    sessionLifetimeMs?: number;
+  },
   now = Date.now,
 ) {
   const { origin, cookieSecret, repository } = settings;
+  const sessionLifetimeMs = validateSessionLifetimeMs(
+    settings.sessionLifetimeMs,
+  );
   if (!/^[a-z0-9][a-z0-9-]*$/.test(repository) || cookieSecret.length < 32)
     throw new Error("Invalid auth cookie configuration");
   const secure = origin.protocol === "https:";
-  if (
-    !secure &&
-    (origin.protocol !== "http:" ||
-      !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))
-  )
+  if (!secure && (origin.protocol !== "http:" || !isLoopbackOrigin(origin)))
     throw new Error("Auth cookies require HTTPS except on loopback");
   const name = (purpose: CookiePurpose) =>
     `${secure ? "__Host-" : ""}${repository}_${purpose}`;
@@ -86,6 +94,7 @@ export function createAuthCookies(
     }
   }
   return {
+    sessionLifetimeMs,
     name,
     seal,
     open,

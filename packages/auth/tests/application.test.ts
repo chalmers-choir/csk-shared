@@ -1,0 +1,387 @@
+import { expect, test } from "bun:test";
+import {
+  applicationAuth,
+  cookieSessions,
+  createAuthCookies,
+  databaseSessions,
+  sessionLifetimeMs,
+  loginLifetimeMs,
+  type Session,
+  type SessionStore,
+} from "../src";
+
+const binding = {
+  ENVIRONMENT: "production",
+  NODE_ENV: "production",
+  APP_ORIGIN: "https://bookie.chalmerssangkor.se",
+  OIDC_ISSUER: "https://portal.chalmerssangkor.se/api/auth",
+  OIDC_CLIENT_ID: "synthetic-client",
+  OIDC_CLIENT_SECRET: "synthetic-oidc-key",
+  COOKIE_SECRET: "s".repeat(48),
+};
+const required = { hub: "required" } as const;
+const optional = { hub: "optional", local: { hub: "optional" } } as const;
+const isString = (value: unknown): value is string => typeof value === "string";
+
+test("deployed clients bind to their own tier and origin, including the website apex", () => {
+  const apps = [
+    ["csk-bookie", "bookie"],
+    ["csk-ops", "ops"],
+    ["chalmers-sangkor", ""],
+    ["klokkylen", "klokkylen"],
+    ["utantill", "utantill"],
+  ] as const;
+  for (const [environment, prefix] of [
+    ["production", ""],
+    ["staging", "staging"],
+    ["development", "dev"],
+  ]) {
+    for (const [app, host] of apps) {
+      if (app === "csk-ops" && environment === "development") continue;
+      const name = [prefix, host].filter(Boolean).join("-");
+      const env = {
+        ...binding,
+        ENVIRONMENT: environment,
+        APP_ORIGIN:
+          "https://" + (name ? name + "." : "") + "chalmerssangkor.se",
+        OIDC_ISSUER:
+          "https://" +
+          (prefix ? prefix + "-" : "") +
+          "portal.chalmerssangkor.se/api/auth",
+      };
+      const auth = applicationAuth(app, env, required);
+      expect(auth.local).toBe(false);
+      expect(auth.config?.expectedIssuer).toBe(env.OIDC_ISSUER);
+      expect(auth.origin?.origin).toBe(env.APP_ORIGIN);
+      expect(auth.status).toBe("✓ Hub sign-in");
+      expect(auth.cookies?.name("session")).toBe("__Host-" + app + "_session");
+      expect(auth.signIn).toBeFunction();
+      expect(() =>
+        applicationAuth(
+          app,
+          { ...env, APP_ORIGIN: "https://other.chalmerssangkor.se" },
+          required,
+        ),
+      ).toThrow("APP_ORIGIN");
+      expect(() =>
+        applicationAuth(
+          app,
+          { ...env, OIDC_ISSUER: "https://wrong.example.test" },
+          required,
+        ),
+      ).toThrow("OIDC_ISSUER");
+    }
+  }
+});
+
+test("optional Hub is disabled only when the OIDC trio is entirely absent", () => {
+  const env = {
+    ...binding,
+    OIDC_ISSUER: "",
+    OIDC_CLIENT_ID: "",
+    OIDC_CLIENT_SECRET: "",
+    COOKIE_SECRET: "",
+  };
+  const auth = applicationAuth("csk-bookie", env, optional);
+  expect(auth.config).toBeUndefined();
+  expect(auth.cookies).toBeUndefined();
+  expect(auth.status).toBe("✗ Hub sign-in disabled");
+  expect(() => applicationAuth("csk-bookie", env, required)).toThrow(
+    "OIDC_CLIENT_SECRET",
+  );
+  for (const name of [
+    "OIDC_ISSUER",
+    "OIDC_CLIENT_ID",
+    "OIDC_CLIENT_SECRET",
+    "COOKIE_SECRET",
+  ] as const)
+    expect(() =>
+      applicationAuth("csk-bookie", { ...binding, [name]: "" }, optional),
+    ).toThrow(name);
+  expect(() =>
+    applicationAuth(
+      "csk-bookie",
+      {
+        ...binding,
+        COOKIE_SECRET: binding.OIDC_CLIENT_SECRET.repeat(3),
+        OIDC_CLIENT_SECRET: binding.OIDC_CLIENT_SECRET.repeat(3),
+      },
+      optional,
+    ),
+  ).toThrow("COOKIE_SECRET");
+  for (const APP_ORIGIN of [
+    "http://bookie.chalmerssangkor.se",
+    "https://bookie.chalmerssangkor.se/other",
+    "https://bookie.chalmerssangkor.se:3333",
+    "https://bookie.chalmerssangkor.se/../",
+  ]) {
+    expect(() =>
+      applicationAuth("csk-bookie", { ...binding, APP_ORIGIN }, required),
+    ).toThrow("APP_ORIGIN");
+  }
+  for (const OIDC_ISSUER of [
+    "http://portal.chalmerssangkor.se/api/auth",
+    "https://staging-portal.chalmerssangkor.se/api/auth",
+    "https://portal.chalmerssangkor.se/api/auth?secret=hidden",
+    "https://portal.chalmerssangkor.se/api/auth/",
+  ]) {
+    expect(() =>
+      applicationAuth("csk-bookie", { ...binding, OIDC_ISSUER }, required),
+    ).toThrow("OIDC_ISSUER");
+  }
+  try {
+    applicationAuth(
+      "csk-bookie",
+      { ...binding, OIDC_CLIENT_SECRET: " secret-that-must-not-leak " },
+      required,
+    );
+    throw Error("Expected an error");
+  } catch (error) {
+    expect(String(error)).toContain("OIDC_CLIENT_SECRET");
+    expect(String(error)).not.toContain("secret-that-must-not-leak");
+  }
+});
+
+test("website standalone cookies do not require or enable Hub", () => {
+  const env = {
+    ENVIRONMENT: "staging",
+    NODE_ENV: "production",
+    APP_ORIGIN: "https://staging.chalmerssangkor.se",
+    COOKIE_SECRET: binding.COOKIE_SECRET,
+  };
+  const auth = applicationAuth("chalmers-sangkor", env, {
+    hub: "optional",
+    cookies: "required",
+    sessionLifetimeMs: 8 * 3600000,
+  });
+  expect(auth.config).toBeUndefined();
+  expect(auth.signIn).toBeUndefined();
+  expect(auth.cookies.name("session")).toBe("__Host-chalmers-sangkor_session");
+  expect(auth.cookies.sessionLifetimeMs).toBe(8 * 3600000);
+  expect(() =>
+    applicationAuth(
+      "chalmers-sangkor",
+      { ...env, COOKIE_SECRET: "" },
+      { hub: "optional", cookies: "required" },
+    ),
+  ).toThrow("COOKIE_SECRET");
+});
+
+test("local and disposable image testing are opted in and cannot relax hosted settings", async () => {
+  const env = {
+    ...binding,
+    ENVIRONMENT: "test",
+    NODE_ENV: "test",
+    APP_ORIGIN: "http://127.0.0.1:5174",
+    OIDC_ISSUER: "https://synthetic.example.test/api/auth",
+  };
+  expect(
+    applicationAuth("csk-bookie", { NODE_ENV: "development" }, optional).config,
+  ).toBeUndefined();
+  expect(() => applicationAuth("csk-bookie", env, required)).toThrow(
+    "ENVIRONMENT",
+  );
+  const auth = applicationAuth("csk-bookie", env, optional);
+  expect(auth.local).toBe(true);
+  expect(auth.cookies?.name("session")).toBe("csk-bookie_session");
+  if (!auth.config) throw new Error("Expected Hub configuration");
+  const hub = auth.signIn({
+    callbackPath: "/api/staff/hub/callback",
+    fetchHub: async () =>
+      Response.json({
+        issuer: env.OIDC_ISSUER,
+        authorization_endpoint: "https://synthetic.example.test/authorize",
+        token_endpoint: "https://synthetic.example.test/token",
+        jwks_uri: "https://synthetic.example.test/jwks",
+        userinfo_endpoint: "https://synthetic.example.test/userinfo",
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["ES256"],
+      }),
+  });
+  expect(
+    (await hub.begin()).authorization.searchParams.get("redirect_uri"),
+  ).toBe(env.APP_ORIGIN + "/api/staff/hub/callback");
+  const disposable = {
+    hub: "optional",
+    local: { hub: "optional", disposable: true },
+  } as const;
+  expect(
+    applicationAuth(
+      "csk-bookie",
+      { ...env, NODE_ENV: "production" },
+      disposable,
+    ).local,
+  ).toBe(true);
+  expect(() =>
+    applicationAuth("csk-bookie", { ...env, NODE_ENV: "production" }, optional),
+  ).toThrow();
+  for (const ENVIRONMENT of ["production", "staging", "preview", ""])
+    expect(() =>
+      applicationAuth(
+        "csk-bookie",
+        { ...env, ENVIRONMENT, NODE_ENV: "production" },
+        disposable,
+      ),
+    ).toThrow();
+  expect(() =>
+    applicationAuth(
+      "csk-bookie",
+      { ...env, APP_ORIGIN: "https://evil.example.test" },
+      disposable,
+    ),
+  ).toThrow();
+  expect(() =>
+    applicationAuth(
+      "csk-bookie",
+      { ...env, OIDC_ISSUER: "http://synthetic.example.test" },
+      optional,
+    ),
+  ).toThrow("OIDC_ISSUER");
+  expect(env.NODE_ENV).toBe("test");
+});
+
+test("Ops can generate isolated local cookies but never supplies a missing deployed secret", () => {
+  const options = {
+    ...required,
+    cookies: "required",
+    local: {
+      hub: "optional",
+      origin: "http://127.0.0.1",
+      ephemeralCookies: true,
+    },
+  } as const;
+  const local = { ENVIRONMENT: "development", NODE_ENV: "development" };
+  const auth = applicationAuth("csk-ops", local, options);
+  expect(auth.local).toBe(true);
+  expect(auth.config).toBeUndefined();
+  const token = auth.cookies.seal("session", "member");
+  expect(
+    applicationAuth("csk-ops", local, options).cookies.open(
+      "session",
+      token,
+      isString,
+    ),
+  ).toBeUndefined();
+  expect(() =>
+    applicationAuth("csk-ops", { ...local, NODE_ENV: "production" }, options),
+  ).toThrow();
+  expect(() =>
+    applicationAuth(
+      "csk-ops",
+      {
+        ...binding,
+        APP_ORIGIN: "https://ops.chalmerssangkor.se",
+        COOKIE_SECRET: "",
+      },
+      options,
+    ),
+  ).toThrow("COOKIE_SECRET");
+  expect(() =>
+    applicationAuth(
+      "csk-ops",
+      { ...local, OIDC_CLIENT_ID: "partial" },
+      options,
+    ),
+  ).toThrow("OIDC_CLIENT_SECRET");
+  expect(() =>
+    applicationAuth("csk-ops", { ...local, COOKIE_SECRET: "short" }, options),
+  ).toThrow("COOKIE_SECRET");
+});
+
+test("cookie signatures and defaults survive the additive lifetime option", () => {
+  let now = 123456789;
+  const settings = {
+    origin: new URL(binding.APP_ORIGIN),
+    repository: "csk-bookie",
+    cookieSecret: binding.COOKIE_SECRET,
+  };
+  const original = createAuthCookies(settings, () => now);
+  const shorter = createAuthCookies(
+    { ...settings, sessionLifetimeMs: 6 * 3600000 },
+    () => now,
+  );
+  expect(original.sessionLifetimeMs).toBe(sessionLifetimeMs);
+  // Fixed token produced by 0.1.1, before the session lifetime option existed.
+  expect(original.seal("session", "member")).toBe(
+    "eyJpc3N1ZWRBdCI6MTIzNDU2Nzg5LCJkYXRhIjoibWVtYmVyIn0.E7jwGP50FhLQ2HY4DnoOlhkdUQV-6rjIODDmKVSzeaQ",
+  );
+  expect(original.seal("session", "member")).toBe(
+    shorter.seal("session", "member"),
+  );
+  expect(shorter.set("session", original.seal("session", "member"))).toContain(
+    "Max-Age=21600;",
+  );
+  expect(shorter.set("login", original.seal("login", "transaction"))).toContain(
+    "Max-Age=600;",
+  );
+  const token = original.seal("session", "member");
+  now += 6 * 3600000;
+  expect(shorter.open("session", token, isString)).toBeUndefined();
+  expect(original.open("session", token, isString)?.data).toBe("member");
+  for (const sessionLifetimeMs of [
+    0,
+    -1,
+    999,
+    1500,
+    Infinity,
+    NaN,
+    401 * 86400000,
+  ])
+    expect(() => createAuthCookies({ ...settings, sessionLifetimeMs })).toThrow(
+      "sessionLifetimeMs",
+    );
+});
+
+test("both session models enforce the configured absolute expiry, without changing login lifetime", async () => {
+  for (const lifetime of [4, 6, 8, 12].map((hours) => hours * 3600000)) {
+    let now = 100000;
+    const cookies = createAuthCookies(
+      {
+        origin: new URL(binding.APP_ORIGIN),
+        repository: "csk-bookie",
+        cookieSecret: binding.COOKIE_SECRET,
+        sessionLifetimeMs: lifetime,
+      },
+      () => now,
+    );
+    const rows = new Map<string, Session<string>>();
+    const store: SessionStore<string> = {
+      async insert(key, value) {
+        rows.set(key, value);
+      },
+      async find(key) {
+        return rows.get(key);
+      },
+      async delete(key) {
+        rows.delete(key);
+      },
+      async revokeFromHub() {},
+    };
+    const database = databaseSessions(store, cookies, () => now);
+    const cookie = cookieSessions(cookies, isString, () => now);
+    const first = await database.start("member");
+    const second = await cookie.start("member");
+    expect(first.expiresAt).toBe(now + lifetime);
+    expect(second.expiresAt).toBe(first.expiresAt);
+    expect(first.cookie).toContain("Max-Age=" + lifetime / 1000 + ";");
+    expect(second.cookie).toContain("Max-Age=" + lifetime / 1000 + ";");
+    const login = cookies.seal("login", "transaction");
+    now += loginLifetimeMs;
+    expect(cookies.open("login", login, isString)).toBeUndefined();
+    now = first.expiresAt - 1;
+    expect(
+      (await database.read(cookies.read("session", first.cookie)))?.expiresAt,
+    ).toBe(first.expiresAt);
+    expect(
+      (await cookie.read(cookies.read("session", second.cookie)))?.expiresAt,
+    ).toBe(first.expiresAt);
+    now++;
+    expect(
+      await database.read(cookies.read("session", first.cookie)),
+    ).toBeUndefined();
+    expect(
+      await cookie.read(cookies.read("session", second.cookie)),
+    ).toBeUndefined();
+  }
+});
