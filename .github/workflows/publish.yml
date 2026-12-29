@@ -28,8 +28,8 @@ jobs:
       - run: bun run format:check
       - run: bun run typecheck
       - run: bun run test
-      - name: Install and run the packed archives
-        run: bun run test:package
+      - name: Install and run the packed archives (including auth on disposable PostgreSQL)
+        run: pg_virtualenv bun run test:package --auth-db
       - run: bun audit
       - name: Check the workflows
         run: >-

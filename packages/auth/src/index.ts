@@ -7,5 +7,10 @@ export {
 export * from "./oidc";
 export * from "./cookies";
 export * from "./sessions";
-export * from "./logout";
+export {
+  logoutEventName,
+  logoutVerifier,
+  remoteLogoutVerifier,
+  type LogoutEvent,
+} from "./logout";
 export * from "./application";

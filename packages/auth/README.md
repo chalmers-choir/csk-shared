@@ -1,6 +1,6 @@
 # @chalmers-choir/auth
 
-Server-side Hub OIDC sign-in and application session primitives. No app-specific roles, redirects, database schema, or authorization.
+Server-side Hub OIDC sign-in, session cookies and optional shared PostgreSQL sessions. Applications own their roles, routes and authorization.
 
 ## Installation
 
@@ -30,7 +30,7 @@ Set the login cookie and redirect to the authorization URL. At callback, clear t
 
 ## Configuration
 
-Call `applicationAuth` once at startup. It reads `ENVIRONMENT`, `APP_ORIGIN`, the three OIDC variables
+Call `applicationAuth` once at startup for the official CSK applications. It reads `ENVIRONMENT`, `APP_ORIGIN`, the three OIDC variables
 and `COOKIE_SECRET`, validates the app's own HTTPS origin and tier's Hub issuer, and returns validated
 configuration, cookies, sign-in factory and a safe status for startup logs. Set `hub: "required"` for
 apps that require Hub, or `hub: "optional"` when they can run without it. All OIDC variables may be
@@ -45,10 +45,73 @@ disposable-environment guard; it still requires an explicit loopback origin and 
 These settings do not grant a local sign-in or bypass application authorization. The lower-level
 `readHubConfig`, `createAuthCookies` and `createHubSignIn` exports remain available.
 
+## Independently registered Login Clients
+
+To use Hub sign-in in your own server application, ask a Hub Admin to register a Login Client in Hub with the exact callback URL and give you its credentials (ordinary sign-in uses only the OpenID and profile scopes), for example `https://my-app.example.org/auth/callback`. Set these server-only environment variables:
+
+- `APP_ORIGIN`: your application's HTTPS origin.
+- `OIDC_ISSUER`: the exact Hub issuer, normally `https://portal.chalmerssangkor.se/api/auth` (the dev and staging issuers are also accepted).
+- `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`: your registered Login Client credentials.
+- `COOKIE_SECRET`: a separate random secret of at least 32 characters.
+
+Use `loginClientAuth` instead of the official application hostname policy:
+
+```ts
+import { loginClientAuth } from "@chalmers-choir/auth";
+
+const auth = loginClientAuth("my-app", process.env, { hub: "required" });
+if (!auth.config) throw new Error("Hub sign-in is disabled");
+const hub = auth.signIn({ callbackPath: "/auth/callback" });
+```
+
+The namespace identifies the application's cookies. This factory accepts an arbitrary configured HTTPS origin, but binds the issuer to one of the exact CSK Hub issuers. Optionally pin a particular one with `expectedIssuer`. For an explicitly opted-in loopback development or test client, `local: { hub: "required", issuer: "https://test-issuer.example.test" }` permits that exact HTTPS test issuer. It does not allow other origins or bypass Hub's Login Client registration or your app's authorization.
+
 ## Sessions
 
-Use `databaseSessions` with an application-provided `SessionStore` to store opaque token digests and expire/revoke sessions on the server. The database adapter owns transactional insertion and deletion. `cookieSessions` is only for database-less apps; never store access tokens or secrets in its readable, authenticated cookie. It cannot revoke an individual cookie before expiry. Both session models expire without sliding. The default lifetime is 12 hours; an application can set its own `sessionLifetimeMs` in `applicationAuth` or `createAuthCookies`. Both cookies and the session helpers use that lifetime, in whole seconds, without changing the cookie format or signing keys. Cookies use distinct keys per app, origin and purpose, with HttpOnly, SameSite=Lax, Path=/ and Secure/host-only prefixes on HTTPS. Login transactions expire in 10 minutes.
+Both session models have an absolute lifetime (12 hours by default, set per app with `sessionLifetimeMs`). They use HttpOnly, SameSite=Lax and Path=/ cookies with distinct signing keys per application, origin and purpose; HTTPS cookies are Secure and host-only. Login transactions expire in 10 minutes. Use `cookieSessions` only where server-side state is not needed: its signed payload is readable and cannot be revoked individually before expiry. Never store credentials there.
 
-`remoteLogoutVerifier` accepts the verified provider JWKS URL and asymmetric signing algorithms from discovery. Verify the logout token before calling `revokeFromHub`. Store a replay marker for issuer+jti and revoke only matching issuer/subject/session ID in one transaction; an earlier logout must not revoke a subsequently created session. The adapter must make retries idempotent. The logout token cannot serve as an identity token.
+### PostgreSQL
+
+Apps using Drizzle can import the shared tables and generate migrations in their own checkout (the optional `drizzle-orm` peer dependency is needed only for `@chalmers-choir/auth/db`).
+
+```ts
+// db/schema.ts
+export {
+  authSessions,
+  consumedLogins,
+  logoutEvents,
+} from "@chalmers-choir/auth/db";
+```
+
+Use the shared adapter with the application's authorization payload. Wire `consumeLogin` into the sign-in factory so login transactions are single-use, and pass the **verified** Hub identity when starting a session. For an independent local sign-in or emergency owner account, omit the Hub identity.
+
+```ts
+import { databaseSessions } from "@chalmers-choir/auth";
+import { postgresSessions } from "@chalmers-choir/auth/db";
+
+const store = postgresSessions(
+  db,
+  (value): value is { actorId: string } =>
+    !!value &&
+    typeof value === "object" &&
+    "actorId" in value &&
+    typeof value.actorId === "string",
+);
+const hub = auth.signIn({
+  callbackPath: "/auth/callback",
+  consumeLogin: store.consumeLogin,
+});
+const sessions = databaseSessions(store, auth.cookies);
+// After hub.finish() and application-specific authorization:
+// await sessions.start({ actorId }, result.identity);
+```
+
+Persist only a small validated JSON payload; application tables still own accounts, roles, grants and encrypted credentials. For app-specific session details, reference `authSessions.tokenDigest` with an `ON DELETE CASCADE` foreign key and write both rows in a transaction. The adapter uses PostgreSQL's default read-committed isolation. Schedule `store.cleanup()` with the app's existing maintenance loop. You can still supply your own `SessionStore` to `databaseSessions`.
+
+### Opt-in back-channel logout
+
+The shared schema includes the replay table even if an app does not enable Hub-initiated logout. When Hub supports and registers a receiver, create a `remoteLogoutVerifier` from the verified provider discovery metadata (`jwks_uri` and asymmetric ID-token signing algorithms). At the registered server-to-server endpoint, verify the POST's `logout_token` and then call `await sessions.revokeFromHub(event)`. Never use the logout token as an identity token or call the adapter with unverified claims.
+
+The adapter records each issuer+JTI digest and removes matching sessions in one transaction. If the token includes both subject and Hub session ID, both must match; Because JWT `iat` has second precision, revocation includes the whole issuance second; sessions started from the next second onward are unaffected. A subject-only event may also revoke a fresh login in that same second, while a distinct Hub session ID protects a new session from SID-specific logout. An issuer-scoped transaction lock and the retained marker also protect against a matching session being inserted concurrently with logout. Markers expire after the token's accepted age and clock-tolerance window. Independent local sessions have no Hub identity and are not revoked by these events.
 
 Configuration follows the [application contract](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md). Never use the OIDC client secret as the cookie signing secret. Log short reason codes at the application boundary, never serialize provider errors, tokens, credentials or user profiles.

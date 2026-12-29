@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   applicationAuth,
+  loginClientAuth,
   cookieSessions,
   createAuthCookies,
   databaseSessions,
@@ -384,4 +385,89 @@ test("both session models enforce the configured absolute expiry, without changi
       await cookie.read(cookies.read("session", second.cookie)),
     ).toBeUndefined();
   }
+});
+
+test("independent Login Clients use any configured HTTPS origin with an exact trusted Hub issuer", async () => {
+  const env = { ...binding, APP_ORIGIN: "https://member-app.example.org" };
+  const auth = loginClientAuth("member-app", env, required);
+  if (!auth.config) throw Error("Hub not configured");
+  expect(auth.config.expectedIssuer).toBe(binding.OIDC_ISSUER);
+  expect(auth.cookies.name("session")).toBe("__Host-member-app_session");
+  const hub = auth.signIn({
+    callbackPath: "/auth/callback",
+    fetchHub: async () =>
+      Response.json({
+        issuer: env.OIDC_ISSUER,
+        authorization_endpoint: "https://portal.chalmerssangkor.se/authorize",
+        token_endpoint: "https://portal.chalmerssangkor.se/token",
+        jwks_uri: "https://portal.chalmerssangkor.se/jwks",
+        userinfo_endpoint: "https://portal.chalmerssangkor.se/userinfo",
+        response_types_supported: ["code"],
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["ES256"],
+      }),
+  });
+  expect(
+    (await hub.begin()).authorization.searchParams.get("redirect_uri"),
+  ).toBe(env.APP_ORIGIN + "/auth/callback");
+  expect(() =>
+    loginClientAuth(
+      "member-app",
+      { ...env, OIDC_ISSUER: "https://evil.example.org" },
+      required,
+    ),
+  ).toThrow("OIDC_ISSUER");
+  expect(() =>
+    loginClientAuth("member-app", env, {
+      ...required,
+      expectedIssuer: "https://dev-portal.chalmerssangkor.se/api/auth",
+    }),
+  ).toThrow("OIDC_ISSUER");
+  for (const APP_ORIGIN of [
+    "http://member-app.example.org",
+    "http://localhost:3000",
+    "https://localhost:3000",
+    "https://member-app.example.org/path",
+  ]) {
+    expect(() =>
+      loginClientAuth("member-app", { ...env, APP_ORIGIN }, required),
+    ).toThrow("APP_ORIGIN");
+  }
+  expect(() => loginClientAuth("bad;cookie-name", env, required)).toThrow(
+    "namespace",
+  );
+  expect(() => applicationAuth("csk-bookie", env, required)).toThrow(
+    "APP_ORIGIN",
+  );
+  const local = {
+    ...env,
+    ENVIRONMENT: "test",
+    NODE_ENV: "test",
+    APP_ORIGIN: "http://localhost:3000",
+    OIDC_ISSUER: "https://test-hub.example.test/api/auth",
+  };
+  expect(() => loginClientAuth("member-app", local, optional)).toThrow(
+    "OIDC_ISSUER",
+  );
+  const testing = {
+    ...required,
+    local: { ...required, issuer: local.OIDC_ISSUER },
+  };
+  expect(
+    loginClientAuth("member-app", local, testing).config?.expectedIssuer,
+  ).toBe(local.OIDC_ISSUER);
+  expect(() =>
+    loginClientAuth(
+      "member-app",
+      { ...local, ENVIRONMENT: "production" },
+      testing,
+    ),
+  ).toThrow();
+  expect(() =>
+    loginClientAuth(
+      "member-app",
+      { ...local, APP_ORIGIN: env.APP_ORIGIN },
+      testing,
+    ),
+  ).toThrow("OIDC_ISSUER");
 });

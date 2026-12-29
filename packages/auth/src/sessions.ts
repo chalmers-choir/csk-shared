@@ -11,7 +11,7 @@ export interface Session<T> {
   expiresAt: number;
 }
 
-/** Database adapter stores the digest only. App owns schema and authorization. */
+/** Database adapter stores the digest instead of the raw token. The app owns authorization. */
 export interface SessionStore<T> {
   insert(digest: string, session: Session<T>): Promise<void>;
   find(digest: string): Promise<Session<T> | undefined>;

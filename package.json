@@ -13,7 +13,8 @@
     "test": "bun test",
     "test:storage": "bun packages/storage/tests/garage.ts",
     "test:package": "bun scripts/test-package.ts",
-    "generate": "bun packages/release-notes/scripts/generate-schema.ts && oxfmt --write packages/release-notes/schema.json"
+    "generate": "bun packages/release-notes/scripts/generate-schema.ts && oxfmt --write packages/release-notes/schema.json",
+    "test:auth-db": "bun packages/auth/tests/database.ts"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
