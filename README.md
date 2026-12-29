@@ -24,6 +24,10 @@ Interactive and scripted maintenance commands for Bun applications.
 
 Localized, version-aware application announcements.
 
+### [Runtime](packages/runtime)
+
+Validated server settings and public metadata for CSK applications.
+
 ### [Storage](packages/storage)
 
 Private Garage objects and optional file attachments for Drizzle applications.
