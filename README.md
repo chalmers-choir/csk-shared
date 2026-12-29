@@ -12,6 +12,10 @@ Hub sign-in, session cookies, shared PostgreSQL sessions and opt-in back-channel
 
 Structured JSON logs in the format shared by every server application.
 
+### [Mail](packages/mail)
+
+Transactional email with SMTP and local Mailpit capture.
+
 ### [Maintenance](packages/maintenance)
 
 Interactive and scripted maintenance commands for Bun applications.

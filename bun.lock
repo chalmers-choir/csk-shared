@@ -48,6 +48,13 @@
         "hono",
       ],
     },
+    "packages/mail": {
+      "name": "@chalmers-choir/mail",
+      "version": "0.1.0",
+      "dependencies": {
+        "nodemailer": "11.3.0",
+      },
+    },
     "packages/maintenance": {
       "name": "@chalmers-choir/maintenance",
       "version": "0.3.0",
@@ -88,6 +95,8 @@
     "@chalmers-choir/auth": ["@chalmers-choir/auth@workspace:packages/auth"],
 
     "@chalmers-choir/logging": ["@chalmers-choir/logging@workspace:packages/logging"],
+
+    "@chalmers-choir/mail": ["@chalmers-choir/mail@workspace:packages/mail"],
 
     "@chalmers-choir/maintenance": ["@chalmers-choir/maintenance@workspace:packages/maintenance"],
 
@@ -244,6 +253,8 @@
     "hono": ["hono@5.0.5", "", {}, "sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw=="],
 
     "jose": ["jose@6.3.1", "", {}, "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg=="],
+
+    "nodemailer": ["nodemailer@11.3.0", "", {}, "sha512-00pNn/8K3BI7rff7NzXkxNfzZ5c9mjqgsgQ0nzRzTE9IvrZgTwxWwrB8SRTdKnsH+vtmcQIRo2e9f+xlx088jA=="],
 
     "oauth4webapi": ["oauth4webapi@3.8.9", "", {}, "sha512-gyn4jpaxyYFm1epl3mwqc1sFShLjT9eq/63JW+Nvk286Lz6FC72pVv/SyhJHxo+sQiHEcjIHs4TtFKX/+Md07A=="],
 
