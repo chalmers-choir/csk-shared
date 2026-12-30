@@ -53,3 +53,10 @@ own origin and issuer checks.
 Supply the image's build identifier as `APP_VERSION` on deployments, preserving the baked value
 when assembling settings. Release versions and DEV identifiers are both accepted. Local and test
 runs default to `dev`. Optional `PORT` accepts decimal digits from 1 through 65535.
+
+Use `applicationOrigin(appId, tier)` and `hubIssuer(tier)` for the exact origin and Hub
+issuer of a deliberate deployed target. The auth and API packages use this shared mapping.
+Local runtime classification is separate from hosted DEV: never derive a hosted issuer
+just because a local runtime says `development`. An explicit external or local Hub
+issuer uses `HUB_ISSUER`; `configuredHubIssuer(env?)` reads it, accepts the old
+`OIDC_ISSUER` during rollout and rejects conflicting values.

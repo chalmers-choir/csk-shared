@@ -20,6 +20,7 @@ const run = (command: string, ...args: string[]) =>
 
 try {
   const dependencies: Record<string, string> = {};
+  const overrides: Record<string, string> = {};
   const consumers: string[] = [];
   const manifests = new Bun.Glob("packages/*/package.json");
   for (const file of [...manifests.scanSync(workspace)].sort()) {
@@ -40,6 +41,10 @@ try {
     console.log(archive.id);
     for (const { path } of archive.files) console.log("  " + path);
     dependencies[manifest.name] = "file:./" + archive.filename;
+    // Resolve exact dependencies on another candidate archive before its release.
+    // Leave other versions (such as an older pinned runtime) on the registry.
+    overrides[manifest.name + "@" + manifest.version] =
+      dependencies[manifest.name]!;
     const name = manifest.name.split("/").at(-1) + ".ts";
     cpSync(consumer, join(project, name));
     consumers.push(name);
@@ -60,6 +65,7 @@ try {
       private: true,
       type: "module",
       dependencies,
+      overrides,
       devDependencies: {
         "@types/bun": types,
         typescript,

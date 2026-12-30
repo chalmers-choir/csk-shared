@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   applicationRuntime,
+  hubIssuer,
   type PublicRuntime,
 } from "@chalmers-choir/runtime";
 
@@ -23,3 +24,7 @@ assert.deepEqual(health(runtime.public), {
   environment: "development",
   version: "dev-a123456",
 });
+assert.equal(
+  hubIssuer("development"),
+  "https://dev-portal.chalmerssangkor.se/api/auth",
+);

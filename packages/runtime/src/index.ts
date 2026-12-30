@@ -8,7 +8,8 @@ const hosts = {
 } as const;
 
 export type ApplicationId = keyof typeof hosts;
-type Tier = "development" | "staging" | "production";
+export type DeploymentTier = "development" | "staging" | "production";
+type Tier = DeploymentTier;
 type Env = Record<string, string | undefined>;
 
 export type PublicRuntime = Readonly<{
@@ -34,6 +35,40 @@ export type ApplicationRuntime = Readonly<
     public: PublicRuntime;
   }
 >;
+
+/** Canonical first-party origin for a deliberate deployment tier (including Ops targets). */
+export function applicationOrigin(
+  appId: ApplicationId,
+  environment: DeploymentTier,
+) {
+  if (!Object.hasOwn(hosts, appId)) throw Error("Invalid application ID");
+  if (!["development", "staging", "production"].includes(environment))
+    throw Error("Invalid ENVIRONMENT");
+  const prefix =
+    environment === "development"
+      ? "dev"
+      : environment === "staging"
+        ? "staging"
+        : "";
+  const host = [prefix, hosts[appId]].filter(Boolean).join("-");
+  return "https://" + (host ? host + "." : "") + "chalmerssangkor.se";
+}
+
+/** The one exact Hub token issuer for a deployed application or a deliberate target tier. */
+export function hubIssuer(environment: DeploymentTier) {
+  return applicationOrigin("csk-hub", environment) + "/api/auth";
+}
+
+/** Explicit issuer for independently registered/local clients, with a rollout-only old-name alias. */
+export function configuredHubIssuer(env: Env = process.env) {
+  const { HUB_ISSUER, OIDC_ISSUER } = env;
+  for (const value of [HUB_ISSUER, OIDC_ISSUER])
+    if (value && value.trim() !== value)
+      throw Error("Invalid HUB_ISSUER (OIDC_ISSUER)");
+  if (HUB_ISSUER && OIDC_ISSUER && HUB_ISSUER !== OIDC_ISSUER)
+    throw Error("Conflicting HUB_ISSUER and OIDC_ISSUER");
+  return HUB_ISSUER || OIDC_ISSUER || undefined;
+}
 
 export type RuntimeOptions = {
   localOrigin?: string;
@@ -87,11 +122,8 @@ function context(
 
   if (tier !== "development" && tier !== "staging" && tier !== "production")
     throw Error("Invalid ENVIRONMENT");
-  const prefix =
-    tier === "development" ? "dev" : tier === "staging" ? "staging" : "";
-  const host = [prefix, hosts[appId]].filter(Boolean).join("-");
-  const expected = "https://" + (host ? host + "." : "") + "chalmerssangkor.se";
-  if (origin !== expected) throw Error("Unexpected APP_ORIGIN");
+  if (origin !== applicationOrigin(appId, tier))
+    throw Error("Unexpected APP_ORIGIN");
   return { mode: "deployed", environment: tier, origin };
 }
 

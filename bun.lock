@@ -13,17 +13,18 @@
     },
     "packages/api": {
       "name": "@chalmers-choir/api",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
+        "@chalmers-choir/runtime": "0.2.0",
         "jose": "6.3.1",
         "openid-client": "6.9.1",
       },
     },
     "packages/auth": {
       "name": "@chalmers-choir/auth",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "dependencies": {
-        "@chalmers-choir/runtime": "0.1.0",
+        "@chalmers-choir/runtime": "0.2.0",
         "jose": "6.3.1",
         "openid-client": "6.9.1",
       },
@@ -85,7 +86,7 @@
     },
     "packages/runtime": {
       "name": "@chalmers-choir/runtime",
-      "version": "0.1.0",
+      "version": "0.2.0",
     },
     "packages/storage": {
       "name": "@chalmers-choir/storage",
@@ -345,5 +346,7 @@
     "xtend": ["xtend@4.0.2", "", {}, "sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ=="],
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
+
+    "@chalmers-choir/storage/@chalmers-choir/runtime": ["@chalmers-choir/runtime@0.1.0", "", {}, "sha512-LEm8AbvVbwLepjb2vW7JfeZv9l77tGXxYnJYt9cHAvgCom3L//Af79s6zIqtG8UbU1OzDyCrwglEE0qaYrzuWg=="],
   }
 }

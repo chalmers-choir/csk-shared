@@ -102,7 +102,6 @@ const firstParty = applicationAuth(
     NODE_ENV: "production",
     OIDC_CLIENT_ID: "fixture",
     OIDC_CLIENT_SECRET: "fixture-secret",
-    OIDC_ISSUER: "https://dev-portal.chalmerssangkor.se/api/auth",
     COOKIE_SECRET: "z".repeat(32),
   },
   { hub: "required" },
@@ -110,3 +109,7 @@ const firstParty = applicationAuth(
 assert.equal(firstParty.local, false);
 assert.equal(firstParty.origin?.origin, runtime.origin);
 assert.equal(firstParty.cookies?.name("session"), "__Host-csk-bookie_session");
+assert.equal(
+  firstParty.config?.expectedIssuer,
+  "https://dev-portal.chalmerssangkor.se/api/auth",
+);

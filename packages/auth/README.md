@@ -34,15 +34,19 @@ Set the login cookie and redirect to the authorization URL. At callback, clear t
 
 Call `applicationAuth(runtime, env, options)` at startup for official CSK Login Clients. Pass the
 validated result of `applicationRuntime` created at the app entry point; auth uses its identity, origin,
-mode and deployment tier directly and validates the three OIDC variables and `COOKIE_SECRET`,
-including exact tier-specific Hub issuer binding. The existing `applicationAuth(repository, env, options)`
+mode and deployment tier directly. Configure `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and
+`COOKIE_SECRET`. The exact Hub issuer is derived from the deployed runtime; ordinary
+deployments do not need an issuer variable. The existing `applicationAuth(repository, env, options)`
 form remains supported. Both return validated configuration, cookies, sign-in factory and a safe status
 for startup logs. Set `hub: "required"` for
-apps that require Hub, or `hub: "optional"` when they can run without it. All OIDC variables may be
-absent for an optional integration; incomplete or invalid settings fail startup. Set
+apps that require Hub, or `hub: "optional"` when they can run without it. Both Login Client credentials
+may be absent to disable optional sign-in; the issuer alone does not enable it.
+Incomplete or invalid credentials fail startup. An explicitly configured `HUB_ISSUER` must
+agree with the derived issuer; `OIDC_ISSUER` is accepted during configuration rollout only. Set
 `cookies: "required"` for independent application cookies, including website emergency access.
 
-Explicit `local: { hub: "optional" }` allows loopback development/test and an HTTPS test issuer.
+Explicit `local: { hub: "optional" }` allows loopback development/test; local sign-in requires an
+explicit HTTPS `HUB_ISSUER` instead of deriving a hosted DEV issuer.
 For local Ops alone, set the loopback default via `applicationRuntime(..., { localOrigin: "http://127.0.0.1" })`
 and `ephemeralCookies: true` inside the auth local policy to generate a temporary signing key during true development.
 With the legacy auth form the default remains `local.origin` instead. The runtime form never substitutes
@@ -57,7 +61,7 @@ These settings do not grant a local sign-in or bypass application authorization.
 To use Hub sign-in in your own server application, ask a Hub Admin to register a Login Client in Hub with the exact callback URL and give you its credentials (ordinary sign-in uses only the OpenID and profile scopes), for example `https://my-app.example.org/auth/callback`. Set these server-only environment variables:
 
 - `APP_ORIGIN`: your application's HTTPS origin.
-- `OIDC_ISSUER`: the exact Hub issuer, normally `https://portal.chalmerssangkor.se/api/auth` (the dev and staging issuers are also accepted).
+- `HUB_ISSUER`: the exact Hub issuer, normally `https://portal.chalmerssangkor.se/api/auth` (the dev and staging issuers are also accepted).
 - `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`: your registered Login Client credentials.
 - `COOKIE_SECRET`: a separate random secret of at least 32 characters.
 

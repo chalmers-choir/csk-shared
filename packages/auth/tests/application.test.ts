@@ -76,7 +76,7 @@ test("deployed clients bind to their own tier and origin, including the website 
   }
 });
 
-test("optional Hub is disabled only when the OIDC trio is entirely absent", () => {
+test("optional Hub is disabled only when the Login Client pair is entirely absent", () => {
   const env = {
     ...binding,
     OIDC_ISSUER: "",
@@ -92,7 +92,6 @@ test("optional Hub is disabled only when the OIDC trio is entirely absent", () =
     "OIDC_CLIENT_SECRET",
   );
   for (const name of [
-    "OIDC_ISSUER",
     "OIDC_CLIENT_ID",
     "OIDC_CLIENT_SECRET",
     "COOKIE_SECRET",
@@ -584,4 +583,96 @@ test("runtime local and test contexts still require independent auth policy opt-
       required,
     ).origin?.origin,
   ).toBe("https://independent.example.org");
+});
+
+test("deployed login derives issuer without an env setting; API-only or cookie-only does not opt into login", async () => {
+  for (const [environment, prefix] of [
+    ["production", ""],
+    ["staging", "staging-"],
+    ["development", "dev-"],
+  ] as const) {
+    const env = {
+      ...binding,
+      ENVIRONMENT: environment,
+      APP_ORIGIN: "https://" + prefix + "bookie.chalmerssangkor.se",
+      APP_VERSION: "1",
+      OIDC_ISSUER: "",
+    };
+    const issuer = "https://" + prefix + "portal.chalmerssangkor.se/api/auth";
+    const runtime = applicationRuntime("csk-bookie", env);
+    const auth = applicationAuth(runtime, env, required);
+    expect(auth.config?.expectedIssuer).toBe(issuer);
+    expect(
+      applicationAuth("csk-bookie", env, required).config?.expectedIssuer,
+    ).toBe(issuer);
+    if (!auth.config) throw Error("Expected auth");
+    expect(auth.config.clientId).toBe(env.OIDC_CLIENT_ID);
+    const signIn = auth.signIn({
+      callbackPath: "/auth/callback",
+      fetchHub: async () =>
+        Response.json({
+          issuer,
+          authorization_endpoint: issuer + "/authorize",
+          token_endpoint: issuer + "/token",
+          jwks_uri: issuer + "/jwks",
+          userinfo_endpoint: issuer + "/userinfo",
+          response_types_supported: ["code"],
+          subject_types_supported: ["public"],
+          id_token_signing_alg_values_supported: ["ES256"],
+        }),
+    });
+    expect((await signIn.begin()).authorization.origin).toBe(
+      new URL(issuer).origin,
+    );
+    const cookieOnly = {
+      ...env,
+      OIDC_CLIENT_ID: "",
+      OIDC_CLIENT_SECRET: "",
+      API_CLIENT_ID: "service",
+      API_CLIENT_SECRET: "service-secret",
+      HUB_ISSUER: issuer,
+    };
+    const disabled = applicationAuth(runtime, cookieOnly, {
+      hub: "optional",
+      cookies: "required",
+    });
+    expect(disabled.config).toBeUndefined();
+    expect(disabled.cookies).toBeDefined();
+    expect(() =>
+      applicationAuth(runtime, { ...env, HUB_ISSUER: issuer + "/" }, required),
+    ).toThrow("HUB_ISSUER");
+    expect(() =>
+      applicationAuth(
+        runtime,
+        { ...env, HUB_ISSUER: issuer, OIDC_ISSUER: issuer + "/" },
+        required,
+      ),
+    ).toThrow("HUB_ISSUER");
+  }
+});
+
+test("explicit HUB_ISSUER works for external and local Login Clients; local never derives hosted DEV", () => {
+  const external = {
+    ...binding,
+    APP_ORIGIN: "https://example.org",
+    HUB_ISSUER: binding.OIDC_ISSUER,
+    OIDC_ISSUER: "",
+  };
+  expect(
+    loginClientAuth("external", external, required).config?.expectedIssuer,
+  ).toBe(binding.OIDC_ISSUER);
+  const local = {
+    ...external,
+    ENVIRONMENT: "development",
+    NODE_ENV: "development",
+    APP_ORIGIN: "http://localhost:3000",
+    HUB_ISSUER: "https://fixture.example.test/api/auth",
+  };
+  const runtime = applicationRuntime("csk-bookie", local);
+  expect(applicationAuth(runtime, local, optional).config?.expectedIssuer).toBe(
+    local.HUB_ISSUER,
+  );
+  expect(() =>
+    applicationAuth(runtime, { ...local, HUB_ISSUER: "" }, optional),
+  ).toThrow("HUB_ISSUER");
 });

@@ -3,6 +3,43 @@
 Install with `bun add @chalmers-choir/api`. Keep the client secret on the server.
 Use [auth](../auth) for browser sign-in. Signing in grants no API permissions.
 
+## First-party CSK applications
+
+Create the capability from the validated runtime once at server startup. Configure only
+`API_CLIENT_ID` and `API_CLIENT_SECRET` for outbound machine calls; the package derives
+the issuer and target origin from the runtime's deployment tier. Missing both credentials
+disables outbound calls, while partial or reused Login Client credentials fail startup.
+
+```ts
+import { applicationApi } from "@chalmers-choir/api";
+import { applicationRuntime } from "@chalmers-choir/runtime";
+
+const runtime = applicationRuntime("csk-bookie");
+const api = applicationApi(runtime);
+const website = api.client({
+  target: "chalmers-sangkor",
+  scope: "api:website.revalidate",
+});
+
+await website?.request("/api/revalidate/concerts/", { method: "POST" });
+```
+
+The receiving website can independently create a verifier from its own runtime and required scope:
+`applicationApi(runtime).verifier("api:website.revalidate")`. It requires no Login Client or
+Service Client secret. Only mount the route when the application explicitly enables that feature.
+Optional `HUB_ISSUER` must match the derived issuer; the legacy `OIDC_ISSUER` alias is accepted
+only during deployment configuration rollout.
+
+Local tests must explicitly opt into fixture configuration with `applicationApi(runtime, { local: {} })`,
+supply a `HUB_ISSUER` and give `client()` a fixture `resource`. HTTP fixtures additionally need
+`local.allowLoopbackHttp: true`; production-image fixtures also need `local.disposable: true`
+after the application's own disposable-environment guard. No hosted issuer is derived in local mode.
+Pass `{ env }` to inject synthetic settings in tests, or `{ fetch }` to either factory for transport injection.
+
+For independent third-party applications and intentional cross-tier calls (e.g. Ops), use the
+explicit low-level factories below. The caller selects the target's exact issuer, registered
+resource, scope and separate identity.
+
 ## Register the two servers
 
 For this example a choir member runs a rehearsal calendar and a separate programme generator.
@@ -13,8 +50,8 @@ and secret. The calendar authorizes by registered scope, with no client configur
 [Hub integration guide](https://github.com/chalmers-choir/csk-hub/blob/master/apps/api/src/core/auth/oauth/README.md).
 
 Repeat registration separately in each environment. Set HUB_ISSUER to the exact HTTPS issuer
-including its path, CALENDAR_ORIGIN to the registered audience and GENERATOR_ID to the client ID.
-Only the generator needs GENERATOR_SECRET. Hub endpoints must share the issuer's origin.
+including its path, CALENDAR_ORIGIN to the registered audience and API_CLIENT_ID to the client ID.
+Only the generator needs API_CLIENT_SECRET. Hub endpoints must share the issuer's origin.
 
 ## Read rehearsals
 
@@ -35,8 +72,8 @@ Handle failures in the application. A 401 clears the cached token for the next c
 import { createServiceClient } from "@chalmers-choir/api";
 const calendar = createServiceClient({
   ...access,
-  clientId: process.env.GENERATOR_ID!,
-  clientSecret: process.env.GENERATOR_SECRET!,
+  clientId: process.env.API_CLIENT_ID!,
+  clientSecret: process.env.API_CLIENT_SECRET!,
 });
 export async function rehearsals() {
   const response = await calendar.request("/rehearsals");
@@ -80,8 +117,8 @@ import { createDelegatedClient } from "@chalmers-choir/api";
 const calendar = createDelegatedClient({
   ...access,
   scope: "user:member.calendar",
-  clientId: process.env.GENERATOR_ID!,
-  clientSecret: process.env.GENERATOR_SECRET!,
+  clientId: process.env.OIDC_CLIENT_ID!,
+  clientSecret: process.env.OIDC_CLIENT_SECRET!,
 });
 
 // Pass this scope string to the OIDC authorization request with PKCE.
