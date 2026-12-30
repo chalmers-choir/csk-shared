@@ -1,6 +1,6 @@
 {
   "name": "@chalmers-choir/maintenance",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Maintenance CLI, diagnostics and scoped command primitives for Bun applications",
   "type": "module",
   "exports": {
