@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { applicationRuntime, type ApplicationId } from "../src";
+import {
+  applicationOrigin,
+  applicationRuntime,
+  hubIssuer,
+  type ApplicationId,
+} from "../src";
 
 const production = {
   NODE_ENV: "production",
@@ -32,6 +37,9 @@ test("first-party origins match the repository and deployment tier", () => {
       );
       expect(runtime.mode).toBe("deployed");
       expect(runtime.origin).toBe(origin);
+      expect(applicationOrigin(appId, tier)).toBe(origin);
+      if (appId === "csk-hub")
+        expect(hubIssuer(tier)).toBe(origin + "/api/auth");
       expect(runtime.public).toEqual({
         appId,
         environment: tier,

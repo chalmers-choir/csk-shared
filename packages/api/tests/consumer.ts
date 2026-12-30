@@ -1,5 +1,7 @@
+import { applicationRuntime } from "@chalmers-choir/runtime";
 import {
   createServiceClient,
+  applicationApi,
   createDelegatedClient,
   createDelegatedVerifier,
   TokenVerificationError,
@@ -90,3 +92,34 @@ try {
   if (previousTier === undefined) delete process.env.ENVIRONMENT;
   else process.env.ENVIRONMENT = previousTier;
 }
+
+const env = {
+  NODE_ENV: "production",
+  ENVIRONMENT: "staging",
+  APP_ORIGIN: "https://staging-bookie.chalmerssangkor.se",
+  APP_VERSION: "fixture",
+  API_CLIENT_ID: "service",
+  API_CLIENT_SECRET: "fixture",
+};
+const runtime = applicationRuntime("csk-bookie", env);
+const api = applicationApi(runtime, { env });
+const site = api.client(
+  { target: "chalmers-sangkor", scope: "api:website.revalidate" },
+  {
+    fetch: async (url) =>
+      Response.json(
+        url.endsWith("/token")
+          ? { access_token: "fixture", token_type: "Bearer" }
+          : {
+              issuer: "https://staging-portal.chalmerssangkor.se/api/auth",
+              token_endpoint:
+                "https://staging-portal.chalmerssangkor.se/api/auth/token",
+            },
+      ),
+  },
+);
+assert.equal(await site?.token(), "fixture");
+await assert.rejects(
+  applicationApi(runtime, { env: {} }).verifier("api:website.revalidate")(null),
+  TokenVerificationError,
+);

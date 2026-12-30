@@ -1,3 +1,10 @@
+import {
+  applicationOrigin,
+  configuredHubIssuer,
+  hubIssuer,
+  type ApplicationId,
+  type ApplicationRuntime,
+} from "@chalmers-choir/runtime";
 import * as oauth from "openid-client";
 import { createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
 
@@ -364,5 +371,112 @@ export function createDelegatedVerifier(
       throw new TokenVerificationError("invalid_token");
     requireScope(granted, scope);
     return { userId: sub, clientId };
+  };
+}
+
+type Env = Record<string, string | undefined>;
+type ApplicationApiOptions = {
+  env?: Env;
+  /** Independent opt-in for local/test configuration; never changes deployed bindings. */
+  local?: { allowLoopbackHttp?: boolean; disposable?: boolean };
+};
+type ApplicationTarget = {
+  target: ApplicationId;
+  scope: string;
+  /** Explicit fixture destination. If deployed, it must match the canonical target origin. */
+  resource?: string;
+};
+
+/** First-party API capability. Login credentials never stand in for a Service Client. */
+export function applicationApi(
+  runtime: ApplicationRuntime,
+  { env = process.env, local }: ApplicationApiOptions = {},
+) {
+  const {
+    API_CLIENT_ID,
+    API_CLIENT_SECRET,
+    OIDC_CLIENT_ID,
+    OIDC_CLIENT_SECRET,
+    COOKIE_SECRET,
+  } = env;
+  for (const [name, value] of Object.entries({
+    API_CLIENT_ID,
+    API_CLIENT_SECRET,
+  }))
+    if (value && value.trim() !== value) throw Error("Invalid " + name);
+  if (!!API_CLIENT_ID !== !!API_CLIENT_SECRET)
+    throw Error(
+      "API_CLIENT_ID and API_CLIENT_SECRET must be configured together",
+    );
+  if (
+    API_CLIENT_ID &&
+    (API_CLIENT_ID === OIDC_CLIENT_ID ||
+      API_CLIENT_SECRET === OIDC_CLIENT_SECRET ||
+      API_CLIENT_SECRET === COOKIE_SECRET)
+  )
+    throw Error("Service Client credentials must be separate");
+  const deployed = runtime.mode === "deployed";
+  const configuredIssuer = configuredHubIssuer(env);
+  const issuer = deployed ? hubIssuer(runtime.environment) : configuredIssuer;
+  if (deployed && configuredIssuer && configuredIssuer !== issuer)
+    throw Error("Unexpected HUB_ISSUER (OIDC_ISSUER)");
+
+  function binding(options: Pick<Options, "fetch">) {
+    if (!issuer) throw Error("Missing HUB_ISSUER");
+    if (
+      !deployed &&
+      (!local ||
+        (env.NODE_ENV === "production" &&
+          (runtime.mode !== "test" || !local.disposable)))
+    )
+      throw Error("Local API configuration requires explicit opt-in");
+    return {
+      issuer,
+      options: {
+        ...options,
+        allowLoopbackHttp: !deployed && local?.allowLoopbackHttp === true,
+        disposable: !deployed && local?.disposable === true,
+      },
+    };
+  }
+
+  return {
+    /** Missing both service credentials disables outbound calls, not verification. */
+    client(
+      { target, scope, resource }: ApplicationTarget,
+      options: Pick<Options, "fetch"> = {},
+    ) {
+      if (!API_CLIENT_ID || !API_CLIENT_SECRET) return undefined;
+      const access = binding(options);
+      const destination = deployed
+        ? applicationOrigin(target, runtime.environment)
+        : resource;
+      if (!destination) throw Error("Missing local API resource");
+      if (deployed && resource && resource !== destination)
+        throw Error("Unexpected API resource");
+      return createServiceClient(
+        {
+          issuer: access.issuer,
+          resource: destination,
+          scope,
+          clientId: API_CLIENT_ID,
+          clientSecret: API_CLIENT_SECRET,
+        },
+        access.options,
+      );
+    },
+    /** The receiver owns this scope. Verifying a machine token needs no credentials. */
+    verifier(scope: string, options: Pick<Options, "fetch"> = {}) {
+      const access = binding(options);
+      if (!runtime.origin) throw Error("Missing APP_ORIGIN");
+      return createServiceVerifier(
+        {
+          issuer: access.issuer,
+          resource: runtime.origin,
+          scope,
+        },
+        access.options,
+      );
+    },
   };
 }

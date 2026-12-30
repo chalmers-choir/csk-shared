@@ -1,3 +1,5 @@
+import { configuredHubIssuer } from "@chalmers-choir/runtime";
+
 export const sessionLifetimeMs = 12 * 60 * 60 * 1000;
 /** Cookie Max-Age uses whole seconds; cap at 400 days so browser and server expiry agree. */
 export function validateSessionLifetimeMs(value = sessionLifetimeMs) {
@@ -35,7 +37,7 @@ export function parseIssuer(value: string) {
     issuer.search ||
     issuer.hash
   )
-    throw new Error("Invalid OIDC_ISSUER");
+    throw new Error("Invalid HUB_ISSUER (OIDC_ISSUER)");
   return issuer;
 }
 
@@ -69,14 +71,9 @@ export function validateCookieSecret(
 export function readHubConfig(
   env: Record<string, string | undefined>,
 ): HubConfig | undefined {
-  const {
-    OIDC_ISSUER,
-    APP_ORIGIN,
-    OIDC_CLIENT_ID,
-    OIDC_CLIENT_SECRET,
-    COOKIE_SECRET,
-  } = env;
-  const issuer = OIDC_ISSUER ? parseIssuer(OIDC_ISSUER) : undefined;
+  const { APP_ORIGIN, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, COOKIE_SECRET } = env;
+  const configuredIssuer = configuredHubIssuer(env);
+  const issuer = configuredIssuer ? parseIssuer(configuredIssuer) : undefined;
   const origin = APP_ORIGIN
     ? parseOrigin(APP_ORIGIN, env.NODE_ENV === "development")
     : undefined;
@@ -84,7 +81,7 @@ export function readHubConfig(
   if (
     !issuer ||
     !origin ||
-    !OIDC_ISSUER ||
+    !configuredIssuer ||
     !OIDC_CLIENT_ID ||
     !OIDC_CLIENT_SECRET ||
     !COOKIE_SECRET
@@ -92,7 +89,7 @@ export function readHubConfig(
     return undefined;
   return {
     issuer,
-    expectedIssuer: OIDC_ISSUER,
+    expectedIssuer: configuredIssuer,
     origin,
     clientId: OIDC_CLIENT_ID,
     clientSecret: OIDC_CLIENT_SECRET,

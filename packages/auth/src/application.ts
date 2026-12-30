@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import type { ApplicationRuntime } from "@chalmers-choir/runtime";
+import {
+  applicationOrigin,
+  configuredHubIssuer,
+  hubIssuer,
+  type ApplicationId,
+  type ApplicationRuntime,
+} from "@chalmers-choir/runtime";
 import {
   type HubConfig,
   isLoopbackOrigin,
@@ -12,20 +18,15 @@ import { createAuthCookies } from "./cookies";
 import { createHubSignIn } from "./oidc";
 
 type Env = Record<string, string | undefined>;
-const hosts = {
-  "csk-bookie": "bookie",
-  "csk-ops": "ops",
-  "chalmers-sangkor": "",
-  klokkylen: "klokkylen",
-  utantill: "utantill",
-} as const;
-type Repository = keyof typeof hosts;
-const domain = "chalmerssangkor.se";
-const oidcSettings = [
-  "OIDC_ISSUER",
-  "OIDC_CLIENT_ID",
-  "OIDC_CLIENT_SECRET",
-] as const;
+type Repository = Exclude<ApplicationId, "csk-hub">;
+const repositories = new Set<ApplicationId>([
+  "csk-bookie",
+  "csk-ops",
+  "chalmers-sangkor",
+  "klokkylen",
+  "utantill",
+]);
+const oidcSettings = ["OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"] as const;
 
 export type ApplicationAuthOptions = {
   hub: "required" | "optional";
@@ -56,23 +57,14 @@ function validateOrigin(
     environment !== "production"
   )
     throw new Error("Invalid ENVIRONMENT");
-  const tier =
-    environment === "production"
-      ? ""
-      : environment === "staging"
-        ? "staging"
-        : "dev";
-  const host = [tier, hosts[repository]].filter(Boolean).join("-");
-  if (origin.origin !== "https://" + (host ? host + "." : "") + domain)
+  if (origin.origin !== applicationOrigin(repository, environment))
     throw new Error("Unexpected APP_ORIGIN");
-  return (
-    "https://" + (tier ? tier + "-" : "") + "portal." + domain + "/api/auth"
-  );
+  return hubIssuer(environment);
 }
 
 /** Registered third-party clients select their own origin and one of the CSK Hub issuers. */
 export type LoginClientAuthOptions = ApplicationAuthOptions & {
-  /** Optional extra pin; by default OIDC_ISSUER selects one of CSK Hub's exact issuers. */
+  /** Optional extra pin; by default HUB_ISSUER selects one of CSK Hub's exact issuers. */
   expectedIssuer?: string;
   local?: ApplicationAuthOptions["local"] & {
     /** Explicit HTTPS test issuer, only accepted for an opted-in loopback client. */
@@ -81,9 +73,7 @@ export type LoginClientAuthOptions = ApplicationAuthOptions & {
 };
 
 const hubIssuers = new Set(
-  ["", "staging-", "dev-"].map(
-    (prefix) => "https://" + prefix + "portal." + domain + "/api/auth",
-  ),
+  (["production", "staging", "development"] as const).map(hubIssuer),
 );
 
 type Cookies = ReturnType<typeof createAuthCookies>;
@@ -122,7 +112,7 @@ export function applicationAuth(
 ): ApplicationAuth {
   const repository =
     typeof application === "string" ? application : application.appId;
-  if (!Object.hasOwn(hosts, repository))
+  if (!repositories.has(repository) || repository === "csk-hub")
     throw new Error("Unknown auth application");
   if (typeof application === "string")
     return configureAuth(application, env, options, (origin, local) =>
@@ -147,15 +137,7 @@ export function applicationAuth(
     throw new Error("Local auth configuration requires explicit opt-in");
   const expectedIssuer =
     application.mode === "deployed"
-      ? "https://" +
-        (application.environment === "production"
-          ? ""
-          : application.environment === "staging"
-            ? "staging-"
-            : "dev-") +
-        "portal." +
-        domain +
-        "/api/auth"
+      ? hubIssuer(application.environment)
       : undefined;
   return configureAuth(repository, env, options, () => expectedIssuer, {
     origin,
@@ -191,13 +173,13 @@ export function loginClientAuth(
     const expected =
       local && options.local?.issuer
         ? options.local.issuer
-        : (options.expectedIssuer ?? env.OIDC_ISSUER);
+        : (options.expectedIssuer ?? configuredHubIssuer(env));
     if (
       expected &&
       !hubIssuers.has(expected) &&
       !(local && expected === options.local?.issuer)
     )
-      throw new Error("Unexpected OIDC_ISSUER");
+      throw new Error("Unexpected HUB_ISSUER (OIDC_ISSUER)");
     return expected;
   });
 }
@@ -250,7 +232,14 @@ function configureAuth(
   const { origin, local } = resolved ?? legacyAuthContext(env, options);
   const expectedIssuer = issuerForOrigin(origin, local);
   const hubRequired = (local ? options.local!.hub : options.hub) === "required";
+  // Issuer identifies the Hub, not a Login Client. In particular, a derived or
+  // explicitly configured issuer alone must not activate optional Hub sign-in.
   const hubSupplied = oidcSettings.some((name) => !!env[name]);
+  const configuredIssuer = configuredHubIssuer(env);
+  if (expectedIssuer && configuredIssuer && configuredIssuer !== expectedIssuer)
+    throw new Error("Unexpected HUB_ISSUER (OIDC_ISSUER)");
+  if (configuredIssuer) parseIssuer(configuredIssuer);
+  const issuerSetting = expectedIssuer ?? configuredIssuer;
 
   for (const name of [...oidcSettings, "COOKIE_SECRET"] as const) {
     if (env[name] && env[name]!.trim() !== env[name])
@@ -273,16 +262,15 @@ function configureAuth(
   if (hubSupplied || hubRequired) {
     const missing = [
       ...oidcSettings.filter((name) => !env[name]),
+      ...(!issuerSetting ? ["HUB_ISSUER (OIDC_ISSUER)"] : []),
       ...(!origin ? ["APP_ORIGIN"] : []),
       ...(!cookieSecret ? ["COOKIE_SECRET"] : []),
     ];
     if (missing.length) throw new Error("Missing " + missing.join(", "));
-    const issuer = parseIssuer(env.OIDC_ISSUER!);
-    if (expectedIssuer && env.OIDC_ISSUER !== expectedIssuer)
-      throw new Error("Unexpected OIDC_ISSUER");
+    const issuer = parseIssuer(issuerSetting!);
     config = {
       issuer,
-      expectedIssuer: env.OIDC_ISSUER!,
+      expectedIssuer: issuerSetting!,
       origin: origin!,
       clientId: env.OIDC_CLIENT_ID!,
       clientSecret: env.OIDC_CLIENT_SECRET!,
