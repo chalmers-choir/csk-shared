@@ -12,6 +12,10 @@ import {
   smtpCheckPolicy,
 } from "@chalmers-choir/maintenance/checks";
 import {
+  createRemoteCommands,
+  readRemoteCommandRequest,
+} from "@chalmers-choir/maintenance/commands";
+import {
   describeDiagnostics,
   diagnosticResult,
   diagnosticUnavailable,
@@ -88,3 +92,44 @@ assert.deepEqual(
   },
 );
 assert.equal(diagnosticUnavailable().state, "unavailable");
+
+const commandsApi = createRemoteCommands(
+  { appId: "consumer", environment: "staging", version: "1.0.0" },
+  [
+    {
+      id: "cleanup",
+      group: "Storage",
+      label: "Cleanup",
+      effect: "write",
+      change: "Delete eligible non-live files",
+      destructive: true,
+      environments: ["staging"],
+      parameters: [],
+      metricKeys: ["deleted", "failed"],
+      run: () => ({ outcome: "succeeded", values: { deleted: 1, failed: 0 } }),
+    },
+  ],
+  { audit: () => {} },
+);
+assert.equal(commandsApi.catalog().commands[0]?.id, "cleanup");
+const commandRequest = await readRemoteCommandRequest(
+  new Request("http://localhost/cleanup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      requestId: crypto.randomUUID(),
+      expectedVersion: "1.0.0",
+      actorId: "github:123",
+    }),
+  }),
+);
+const executed = await commandsApi.execute(
+  "cleanup",
+  commandRequest,
+  "service",
+);
+assert.equal(executed.outcome, "succeeded");
+assert.deepEqual("values" in executed ? executed.values : null, {
+  deleted: 1,
+  failed: 0,
+});

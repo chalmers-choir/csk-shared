@@ -1,6 +1,6 @@
 # @chalmers-choir/maintenance
 
-Gives a Bun application a maintenance console, with menus for operators and the same commands for scripts. The package handles prompts, confirmation and exit codes, and supplies small read-only diagnostics and feature-check primitives. Your application owns the operations, their configuration and who may run them.
+Gives a Bun application a maintenance console, with menus for operators and the same commands for scripts. The package handles prompts, confirmation and exit codes, and supplies scoped remote-command, read-only diagnostic and feature-check primitives. Your application owns the operations, their configuration and who may run them.
 
 ## Installation
 
@@ -251,6 +251,78 @@ The initial result shape accepts finite numbers, booleans and `null` for unknown
 sensitivity of the selected fields. Applications must choose safe static metadata and safe aggregate values,
 not credentials, personal data, raw query results, object keys or error messages. Keep the original error
 in sanitized application logs, not the returned result.
+
+### Exposing remote maintenance commands
+
+The application's CLI remains an independent emergency tool. CSK Ops discovers and invokes only
+parameterless actions explicitly registered by the application using
+`@chalmers-choir/maintenance/commands`. Reuse the underlying domain function, not a CLI callback,
+console output, shell command or database query runner.
+
+```typescript
+import {
+  createRemoteCommands,
+  readRemoteCommandRequest,
+} from "@chalmers-choir/maintenance/commands";
+
+// Construct once per server process from its actual deployed runtime.
+const commands = createRemoteCommands(
+  runtime,
+  [
+    {
+      id: "storage-cleanup",
+      group: "Storage",
+      label: "Clean managed storage",
+      effect: "write",
+      change: "Delete eligible non-live managed files",
+      destructive: true,
+      environments: ["development", "staging", "production"],
+      parameters: [],
+      metricKeys: ["deleted", "failed"],
+      run: async () => {
+        const { deleted, failed } = await files.cleanup();
+        return {
+          outcome: failed ? "partial" : "succeeded",
+          values: { deleted, failed },
+        };
+      },
+    },
+  ],
+  { audit: recordCommandAudit },
+);
+
+// GET catalog, after verifying the read scope:
+const catalog = commands.catalog();
+// POST execution, after verifying the exact command run scope:
+const input = await readRemoteCommandRequest(request);
+const result = await commands.execute(
+  "storage-cleanup",
+  input,
+  verifiedServiceId,
+);
+```
+
+The application must authorize catalog reads and the exact command scope independently, using the
+verified service token and its own environment. The UI must authenticate and explicitly confirm the
+human operator before requesting a write. The request has exactly `requestId` (a new UUID v4),
+`expectedVersion` and `actorId` (a GitHub user ID asserted by Ops, written as `github:123`). Never
+treat that assertion as a verified Hub user or use a service ID from the body. The synchronous audit
+hook, required for write registrations, records the real verified service and asserted actor
+separately. An audit failure before dispatch prevents execution.
+
+The catalog excludes unregistered and off-tier commands. The reader bounds streamed JSON to 2 KiB
+and five seconds. A rejected request throws `RemoteCommandRejection` with a safe reason and HTTP
+status; authorization remains the application's responsibility. Accepted executions return only
+the registered scalar metrics (finite numbers, booleans or null) and a safe outcome. A timeout,
+exception or malformed result yields `unknown`, not proof that no changes occurred.
+
+Requests with the same verified service and request ID share/replay the same execution, bound to
+its command, version and actor. A conflicting request or a different request while the same command
+is running is rejected. The response deadline is 20 seconds by default (up to 60); the command
+remains locked until the actual operation settles. Up to 256 replay results per process are kept
+for ten minutes after settlement; live or unexpired records are never evicted to make room. This
+does not provide durable exactly-once execution across replicas or restarts. Keep operations
+bounded and safe to repeat, and never automatically retry a write with an uncertain outcome.
 
 ### Testing commands
 
