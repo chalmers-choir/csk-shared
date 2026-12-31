@@ -1,7 +1,5 @@
 import { execFileSync } from "node:child_process";
-import semver from "semver";
 import { z } from "zod";
-import { isPrerelease } from "./releases";
 import { type Announcement, validate } from "./schema";
 
 const configFile = "release-notes.config.json";
@@ -38,11 +36,13 @@ function announcements(ref: string, directory: string) {
   return files;
 }
 
-/** Validates the announcements at head and returns the one added since base. */
+/** Validates every announcement and returns the announcement for a proposed release. */
 export function validateRevisions(
   base: string,
   head: string,
+  publishedTags: ReadonlySet<string>,
   skip = false,
+  proposedVersion?: string,
 ): Announcement | undefined {
   const config = readConfig(head);
   const adopting = !exists(base, configFile);
@@ -64,18 +64,12 @@ export function validateRevisions(
   const old = announcements(base, previous.directory);
   const current = announcements(head, config.directory);
 
-  if (!adopting) {
-    for (const file of old.keys()) {
-      const removed = /^v(.+)\.json$/.exec(file)?.[1];
-      if (
-        removed &&
-        semver.valid(removed) &&
-        !isPrerelease(removed) &&
-        !current.has(file)
-      )
-        throw Error("Stable announcements cannot be removed: " + file);
-    }
-  }
+  // A published release may gain or lose its announcement later. Only a
+  // proposed version can have an announcement before publication.
+  const candidate = proposedVersion ?? (changed ? version : "");
+  if (candidate && candidate !== version)
+    throw Error("Configured version does not match the proposed VERSION");
+  const proposed = !!candidate && !publishedTags.has("v" + candidate);
 
   let added: Announcement | undefined;
   for (const [file, blob] of current) {
@@ -85,17 +79,15 @@ export function validateRevisions(
     ]);
     if (file !== "v" + release.version + ".json")
       throw Error("Wrong filename: " + location);
-    if (old.has(file)) {
-      if (old.get(file) !== blob)
-        console.error("Existing announcement edited: " + location);
-      continue;
+    if (proposed && release.version === version) {
+      added = validate(release, config.locales);
+    } else if (!publishedTags.has("v" + release.version)) {
+      throw Error("No published GitHub release for " + location);
     }
-    if (adopting && semver.lt(release.version, version)) continue;
-    if (!changed || release.version !== version)
-      throw Error("Announcement needs a matching VERSION bump");
-    added = validate(release, config.locales);
+    if (old.has(file) && old.get(file) !== blob)
+      console.error("Existing announcement edited: " + location);
   }
-  if (changed && !added && config.requireExplicitSkip && !skip)
+  if (proposed && !added && config.requireExplicitSkip && !skip)
     throw Error("Add an announcement or the skip-whats-new label");
   return added;
 }

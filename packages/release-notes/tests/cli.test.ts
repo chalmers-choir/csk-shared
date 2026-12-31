@@ -40,7 +40,7 @@ test("release PR policy uses Git trees and only requires new translations on new
     writeFileSync(cwd + "/VERSION", "0.1.0");
     git("add", ".");
     const base = git("write-tree");
-    function run(from: string, skip = false) {
+    function run(from: string, skip = false, proposed?: string) {
       git("add", ".");
       const args = [
         process.execPath,
@@ -48,8 +48,11 @@ test("release PR policy uses Git trees and only requires new translations on new
         "validate",
         from,
         git("write-tree"),
+        "--published-tags",
+        JSON.stringify(["v0.1.0"]),
       ];
       if (skip) args.push("--skip");
+      if (proposed !== undefined) args.push("--proposed-version", proposed);
       return Bun.spawnSync(args, { cwd });
     }
     function check(skip = false) {
@@ -82,6 +85,17 @@ test("release PR policy uses Git trees and only requires new translations on new
     expect(check(true)).not.toBe(0);
     note("0.2.0", true);
     expect(check()).toBe(0);
+    const noProposal = run(base, false, "");
+    expect(noProposal.exitCode).not.toBe(0);
+    expect(noProposal.stderr.toString()).toContain(
+      "No published GitHub release for releases/v0.2.0.json",
+    );
+    const mismatch = run(base, false, "0.2.1");
+    expect(mismatch.exitCode).not.toBe(0);
+    expect(mismatch.stderr.toString()).toContain(
+      "Configured version does not match",
+    );
+    expect(run(base, false, "0.2.0").exitCode).toBe(0);
     writeFileSync(cwd + "/VERSION", "0.2.1");
     expect(check()).not.toBe(0);
     writeFileSync(cwd + "/VERSION", "0.1.0");
@@ -91,7 +105,7 @@ test("release PR policy uses Git trees and only requires new translations on new
   }
 });
 
-test("existing announcements can be corrected or moved but stable ones not removed", () => {
+test("published announcements can be added, corrected, moved or removed", () => {
   const cwd = mkdtempSync(tmpdir() + "/announcement-");
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -132,8 +146,19 @@ test("existing announcements can be corrected or moved but stable ones not remov
     git("add", ".");
     return git("write-tree");
   }
-  function check(from: string, to: string) {
-    const args = [import.meta.dir + "/../src/cli.ts", "validate", from, to];
+  function check(
+    from: string,
+    to: string,
+    published = ["v0.1.0", "v0.2.0-rc.1", "v0.2.0", "v0.0.9"],
+  ) {
+    const args = [
+      import.meta.dir + "/../src/cli.ts",
+      "validate",
+      from,
+      to,
+      "--published-tags",
+      JSON.stringify(published),
+    ];
     const result = Bun.spawnSync([process.execPath, ...args], { cwd });
     return {
       code: result.exitCode,
@@ -153,8 +178,22 @@ test("existing announcements can be corrected or moved but stable ones not remov
 
     expect(check(base, tree({ versions: ["0.1.0", "0.2.0"] })).code).toBe(0);
     const removed = check(base, tree({ versions: ["0.2.0-rc.1", "0.2.0"] }));
-    expect(removed.code).not.toBe(0);
-    expect(removed.stderr).toContain("cannot be removed: v0.1.0.json");
+    expect(removed.code).toBe(0);
+    expect(removed.stdout).toBe("");
+    const retro = check(base, tree({ versions: [...versions, "0.0.9"] }));
+    expect(retro.code).toBe(0);
+    expect(retro.stdout).toBe("");
+    const missing = check(base, tree({ versions: [...versions, "0.0.8"] }));
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain(
+      "No published GitHub release for releases/v0.0.8.json",
+    );
+    const existingMissing = check(base, base, ["v0.2.0-rc.1", "v0.2.0"]);
+    expect(existingMissing.code).not.toBe(0);
+    expect(existingMissing.stderr).toContain(
+      "No published GitHub release for releases/v0.1.0.json",
+    );
+    expect(check(base, tree({ versions: [] })).code).toBe(0);
 
     const config = {
       directory: "news",
@@ -164,7 +203,7 @@ test("existing announcements can be corrected or moved but stable ones not remov
     const moved = check(base, tree({ config, versions }));
     expect(moved.stderr).toBe("");
     expect(moved.code).toBe(0);
-    expect(check(base, tree({ config, versions: ["0.2.0"] })).code).not.toBe(0);
+    expect(check(base, tree({ config, versions: ["0.2.0"] })).code).toBe(0);
 
     const invalid = tree({ config: "{", versions });
     expect(check(invalid, base).code).toBe(0);
