@@ -149,33 +149,34 @@ For VS Code, add this to `.vscode/settings.json`:
 Compare committed changes with the main branch:
 
 ```bash
-git fetch origin main
+git fetch origin main --tags
 bunx release-notes validate origin/main HEAD
 ```
 
-The command prints a newly added announcement and exits with 0 when everything is valid.
+The command uses the authenticated GitHub CLI to find published releases in this repository. It prints
+the proposed version's announcement, if any, and exits with 0 when everything is valid.
 
 ### CI integration
 
 Applications using the organization's [release workflow](https://github.com/chalmers-choir/.github/blob/main/docs/releasing-applications.md) need no extra step. It validates announcements once `release-notes.config.json` exists, and the `skip-whats-new` label grants an exemption.
 
-In other workflows, check out the full history and run the command with the pull request's base and head commits. Pass `--skip` as the last argument only for an approved exemption from `requireExplicitSkip`.
+In other workflows, check out the full history and run the command with the pull request's base and head commits.
+Pass `--published-tags` with a JSON array of verified published release tags if the workflow has already fetched
+them (so the package itself needs no GitHub token). Only include tags that exist.
+The release workflow also passes the exact version it intends to publish (or an empty string for an ordinary PR)
+with `--proposed-version`. Pass `--skip` only for an approved exemption from `requireExplicitSkip`.
 
 ### Validation rules
 
 - Filenames match the version, such as `v1.2.0.json` or `v1.2.0-rc.1.json`.
-- A new announcement matches a version changed in the same comparison and includes every configured language.
-- Existing announcements need only the default language, so adding a language does not require translating the history.
-- Existing announcements can be corrected without a version bump. The command reports each edit on stderr.
-- Stable announcements cannot be removed. Prerelease announcements can.
+- Every announcement must match a published GitHub Release. A tag alone or a draft release is not enough.
+- The proposed new version is the only exception. Its announcement must include every configured language.
+- Historical announcements need only the default language. Add, correct or remove them without a version bump,
+  whether stable or prerelease. A published release does not need an announcement.
 
 ### Changing the configuration
 
 The new configuration applies to every announcement, including old ones. Before changing `defaultLocale`, translate the existing announcements to the new language. Files can move to another `directory` in the same change without counting as new.
-
-### Adopting the package with existing history
-
-When the base has no `release-notes.config.json`, announcements older than the current version count as history. They need only the default language.
 
 ## Reference
 

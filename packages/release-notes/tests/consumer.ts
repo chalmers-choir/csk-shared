@@ -48,7 +48,7 @@ writeFileSync(
 git("add", "VERSION", "releases", "release-notes.config.json");
 const output = execFileSync(
   "node_modules/.bin/release-notes",
-  ["validate", base, git("write-tree")],
+  ["validate", base, git("write-tree"), "--published-tags", "[]"],
   { encoding: "utf8" },
 );
 assert.deepEqual(JSON.parse(output), file);
