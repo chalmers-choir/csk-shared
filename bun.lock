@@ -74,7 +74,7 @@
     },
     "packages/release-notes": {
       "name": "@chalmers-choir/release-notes",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "bin": {
         "release-notes": "src/cli.ts",
       },
