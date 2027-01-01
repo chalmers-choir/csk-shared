@@ -1,4 +1,8 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, Env, MiddlewareHandler } from "hono";
+import {
+  browserErrorHandler,
+  type BrowserErrorHandlerOptions,
+} from "./browser-report";
 import { matchedRoutes } from "hono/route";
 import type { RequestIdVariables } from "hono/request-id";
 import { withLogContext } from "./context";
@@ -46,7 +50,17 @@ export function requestLogger(
   };
 }
 
-export {
-  browserErrorReporter,
-  type BrowserErrorReporterOptions,
-} from "./browser-report";
+export type BrowserErrorReporterOptions<E extends Env = Env> =
+  BrowserErrorHandlerOptions & {
+    /** Optional trusted local principal from application auth middleware. Never logged. */
+    principal?: (c: Context<E>) => string | undefined;
+  };
+
+/** Mount once as POST /api/browser-errors, after any required authorization. */
+export function browserErrorReporter<E extends Env = Env>({
+  principal,
+  ...options
+}: BrowserErrorReporterOptions<E>): MiddlewareHandler<E> {
+  const handle = browserErrorHandler(options);
+  return (c) => handle(c.req.raw, principal?.(c));
+}

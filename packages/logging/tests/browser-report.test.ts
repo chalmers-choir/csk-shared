@@ -4,7 +4,8 @@ import {
   browserErrorPath,
   browserErrorMaxBytes,
 } from "../src/browser-contract";
-import { browserErrorReporter } from "../src/hono";
+import { browserErrorHandler } from "../src/browser-report";
+import { browserErrorReporter, requestLogger } from "../src/hono";
 import { createLogger } from "../src/index";
 
 const origin = "https://example.com";
@@ -190,3 +191,85 @@ test("times out an unfinished body and releases its reader", async () => {
   expect(cancelled).toBe(true);
   expect(lines).toEqual([]);
 }, 8000);
+
+test("platform-neutral Request handler guards and logs without Hono", async () => {
+  const lines: string[] = [];
+  const logger = createLogger({
+    service: "example",
+    env: { ENVIRONMENT: "staging", APP_VERSION: "1.2.3" },
+    write: (line) => lines.push(line),
+  });
+  const handle = browserErrorHandler({ logger, origin });
+  const request = (
+    body = '{"kind":"TypeError","asset":2,"line":3,"column":4}',
+    headers: Record<string, string> = {},
+  ) =>
+    new Request(origin + browserErrorPath + "/", {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      body,
+    });
+  const wrongMethod = await handle(new Request(origin + browserErrorPath));
+  expect(wrongMethod.status).toBe(405);
+  expect(wrongMethod.headers.get("Allow")).toBe("POST");
+  expect(
+    (await handle(request(undefined, { Origin: "https://elsewhere.test" })))
+      .status,
+  ).toBe(403);
+  expect(
+    (await handle(request('{"kind":"Error","message":"private"}'))).status,
+  ).toBe(400);
+  expect((await handle(request("x".repeat(1025)))).status).toBe(413);
+  expect(lines).toEqual([]);
+  for (let index = 0; index < 6; index++) {
+    const response = await handle(request(), "local-account");
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  }
+  expect((await handle(request(), "local-account")).status).toBe(429);
+  expect(lines).toHaveLength(6);
+  expect(JSON.parse(lines[0]!)).toMatchObject({
+    msg: "browser.error",
+    service: "example",
+    environment: "staging",
+    version: "1.2.3",
+    kind: "TypeError",
+    asset: 2,
+    line: 3,
+    column: 4,
+  });
+  expect(lines.join("")).not.toContain("local-account");
+});
+
+test("Hono wrapper preserves logging request context", async () => {
+  const lines: string[] = [];
+  const logger = createLogger({
+    service: "example",
+    env: {},
+    write: (line) => lines.push(line),
+  });
+  const app = new Hono()
+    .use(requestLogger(logger))
+    .post(browserErrorPath, browserErrorReporter({ logger, origin }));
+  const response = await app.request(origin + browserErrorPath, {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: '{"kind":"Error"}',
+  });
+  expect(response.status).toBe(204);
+  const requestId = response.headers.get("X-Request-ID");
+  expect(requestId).toBeTruthy();
+  expect(lines.map((line) => JSON.parse(line))).toEqual([
+    expect.objectContaining({ msg: "browser.error", kind: "Error", requestId }),
+    expect.objectContaining({
+      msg: "request.completed",
+      route: browserErrorPath,
+      status: 204,
+      requestId,
+    }),
+  ]);
+});

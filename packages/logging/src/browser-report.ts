@@ -1,4 +1,3 @@
-import type { Context, Env, MiddlewareHandler } from "hono";
 import {
   browserErrorLimit,
   browserErrorMaxBytes,
@@ -60,24 +59,17 @@ async function readReport(request: Request): Promise<BodyResult> {
   }
 }
 
-export type BrowserErrorReporterOptions<E extends Env = Env> = {
+export type BrowserErrorHandlerOptions = {
   logger: Logger;
   /** Configured external origin; never derive this from untrusted request headers. Missing = disabled. */
   origin: string | undefined;
-  /** Optional trusted local principal from application auth middleware. Never logged. */
-  principal?: (c: Context<E>) => string | undefined;
 };
 
-/**
- * Mount once as POST /api/browser-errors. Public startup/sign-in reporting is
- * allowed; an authenticated app can additionally pass its current principal.
- * This is diagnostic telemetry, not an authorization or audit event.
- */
-export function browserErrorReporter<E extends Env = Env>({
+/** Create once per app; mount at the shared POST /api/browser-errors endpoint. */
+export function browserErrorHandler({
   logger,
   origin,
-  principal,
-}: BrowserErrorReporterOptions<E>): MiddlewareHandler<E> {
+}: BrowserErrorHandlerOptions) {
   const url = origin ? new URL(origin) : undefined;
   const expectedOrigin =
     url && ["https:", "http:"].includes(url.protocol) ? url.origin : undefined;
@@ -86,22 +78,30 @@ export function browserErrorReporter<E extends Env = Env>({
   // All keys expire together, and the global budget bounds map size.
   const perPrincipal = new Map<string, number>();
 
-  return async (c) => {
-    const request = c.req.raw;
-    c.header("Cache-Control", "no-store");
+  function result(status: number, headers?: Record<string, string>) {
+    return new Response(null, {
+      status,
+      headers: { "Cache-Control": "no-store", ...headers },
+    });
+  }
+
+  // A principal, when supplied, is an already verified application-local key.
+  // It never comes from the report and never reaches the logger.
+  return async (request: Request, principal?: string): Promise<Response> => {
+    if (request.method !== "POST") return result(405, { Allow: "POST" });
     if (
       !expectedOrigin ||
       request.headers.get("Origin") !== expectedOrigin ||
       (request.headers.has("Sec-Fetch-Site") &&
         request.headers.get("Sec-Fetch-Site") !== "same-origin")
     )
-      return c.body(null, 403);
+      return result(403);
     if (
       !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(
         request.headers.get("Content-Type") ?? "",
       )
     )
-      return c.body(null, 415);
+      return result(415);
     const now = performance.now();
     if (now - started >= browserErrorWindowMs) {
       started = now;
@@ -110,25 +110,24 @@ export function browserErrorReporter<E extends Env = Env>({
     }
     // Bound parse attempts as well as accepted logs. No identity from the
     // request body/headers; the global cap also covers anonymous callers.
-    if (received >= globalLimit) return c.body(null, 429);
-    const key = principal?.(c);
-    if (key) {
-      const count = perPrincipal.get(key) ?? 0;
-      if (count >= browserErrorLimit) return c.body(null, 429);
-      perPrincipal.set(key, count + 1);
+    if (received >= globalLimit) return result(429);
+    if (principal) {
+      const count = perPrincipal.get(principal) ?? 0;
+      if (count >= browserErrorLimit) return result(429);
+      perPrincipal.set(principal, count + 1);
     }
     received++;
 
     const body = await readReport(request);
-    if (body.status === "too-large") return c.body(null, 413);
-    if (body.status === "timeout") return c.body(null, 408);
-    if (body.status !== "ok") return c.body(null, 400);
+    if (body.status === "too-large") return result(413);
+    if (body.status === "timeout") return result(408);
+    if (body.status !== "ok") return result(400);
     const report = parseBrowserError(body.value);
-    if (!report) return c.body(null, 400);
+    if (!report) return result(400);
 
     // All fields are fixed categories or bounded numeric values. The logger
     // owns service/environment/version and attaches its ordinary request ID.
     logger.error("browser.error", report);
-    return c.body(null, 204);
+    return result(204);
   };
 }

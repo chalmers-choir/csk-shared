@@ -165,3 +165,13 @@ test("explicit authenticated reporting may opt in to same-origin credentials", (
     reporter.dispose();
   });
 });
+
+test("framework trailing-slash routing uses the fixed endpoint without a redirect", () => {
+  withBrowser((_, sent) => {
+    const reporter = installBrowserErrorReporting({ trailingSlash: true });
+    reporter.report(new Error("unexpected"));
+    expect(new URL(sent[0]!.request.url).pathname).toBe(browserErrorPath + "/");
+    expect(sent[0]?.init.redirect).toBe("error");
+    reporter.dispose();
+  });
+});
