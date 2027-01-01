@@ -76,3 +76,27 @@ assert.equal(typeof browserAssetId("/assets/index-a.js"), "number");
 const reporting = installBrowserErrorReporting();
 reporting.report(new Error("safe to call without a browser"));
 reporting.dispose();
+
+// The non-Hono handler is usable by a framework route directly without Hono.
+import { browserErrorHandler } from "@chalmers-choir/logging/browser-report";
+const browserLines: string[] = [];
+const handleBrowser = browserErrorHandler({
+  origin: "https://example.com",
+  logger: createLogger({
+    service: "consumer",
+    env: {},
+    write: (line) => browserLines.push(line),
+  }),
+});
+const response = await handleBrowser(
+  new Request("https://example.com/api/browser-errors/", {
+    method: "POST",
+    headers: {
+      Origin: "https://example.com",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(report),
+  }),
+);
+assert.equal(response.status, 204);
+assert.equal(JSON.parse(browserLines[0]!).msg, "browser.error");

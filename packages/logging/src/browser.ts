@@ -112,10 +112,13 @@ export type BrowserErrorReporting = {
 export function installBrowserErrorReporting({
   ignore,
   credentials = "omit",
+  trailingSlash = false,
 }: {
   ignore?: (error: unknown) => boolean;
   /** Only use same-origin for an explicitly authenticated reporting route. */
   credentials?: "omit" | "same-origin";
+  /** For applications that serve the canonical endpoint with a trailing slash. */
+  trailingSlash?: boolean;
 } = {}): BrowserErrorReporting {
   if (typeof window === "undefined") return { report() {}, dispose() {} };
 
@@ -149,7 +152,7 @@ export function installBrowserErrorReporting({
       seen.add(key);
       // No retry or response parsing; keepalive also covers a page leaving.
       void browser
-        .fetch(browserErrorPath, {
+        .fetch(browserErrorPath + (trailingSlash ? "/" : ""), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials,

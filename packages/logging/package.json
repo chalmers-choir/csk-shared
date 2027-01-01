@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./hono": "./src/hono.ts",
     "./browser": "./src/browser.ts",
-    "./browser-contract": "./src/browser-contract.ts"
+    "./browser-contract": "./src/browser-contract.ts",
+    "./browser-report": "./src/browser-report.ts"
   },
   "files": [
     "src"

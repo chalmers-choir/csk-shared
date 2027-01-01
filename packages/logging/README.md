@@ -150,6 +150,19 @@ import { browserErrorReporter } from "@chalmers-choir/logging/hono";
 app.post(browserErrorPath, browserErrorReporter({ logger: log, origin }));
 ```
 
+For a framework with a native Request/Response route (e.g. Next.js), use the
+same guard without Hono. Create the handler once, not per request, to share its
+rate limit. If your app uses canonical trailing-slash routes, pass
+`trailingSlash: true` to the browser installer and mount the endpoint with the
+slash; avoid a redirect.
+
+```typescript
+import { browserErrorHandler } from "@chalmers-choir/logging/browser-report";
+
+const handle = browserErrorHandler({ logger: log, origin });
+export const POST = (request: Request) => handle(request);
+```
+
 This is deliberately not an audit event: anonymous reports are untrusted but
 useful for startup/sign-in failures. Exact same-origin JSON POSTs (and
 same-origin fetch metadata when present) only, with a 1 KiB streamed body limit,
@@ -159,7 +172,8 @@ deduplicates identical reports and sends at most six per document per minute,
 without retries. No cookies are sent by default; if a private authenticated
 route is preferred, pass `credentials: "same-origin"` to the browser installer
 and a trusted `principal: (c) => ...` from the application's session context
-to the handler, which enforces six attempts per principal per minute as well.
+to the Hono handler (or the verified principal as the second argument of the
+Request handler), which enforces six attempts per principal per minute as well.
 The key stays in bounded memory and is never logged. No database, background
 service or public logging token is required.
 
