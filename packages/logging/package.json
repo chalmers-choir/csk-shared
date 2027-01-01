@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./hono": "./src/hono.ts"
+    "./hono": "./src/hono.ts",
+    "./browser": "./src/browser.ts",
+    "./browser-contract": "./src/browser-contract.ts"
   },
   "files": [
     "src"
