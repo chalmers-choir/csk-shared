@@ -57,3 +57,22 @@ assert.equal(runtimeEntry.version, "2.0.0");
 assert.equal(runtimeEntry.level, "debug");
 assert.equal(runtimeEntry.cookieSecret, undefined);
 assert.equal(runtimeEntry.appId, undefined);
+
+// Browser entry points have no dependency on the server's logger/Hono.
+import {
+  browserAssetId,
+  installBrowserErrorReporting,
+  type BrowserErrorReport,
+} from "@chalmers-choir/logging/browser";
+import {
+  browserErrorKinds,
+  browserErrorPath,
+  parseBrowserError,
+} from "@chalmers-choir/logging/browser-contract";
+const report: BrowserErrorReport = { kind: browserErrorKinds[0] };
+assert.equal(browserErrorPath, "/api/browser-errors");
+assert.deepEqual(parseBrowserError(report), report);
+assert.equal(typeof browserAssetId("/assets/index-a.js"), "number");
+const reporting = installBrowserErrorReporting();
+reporting.report(new Error("safe to call without a browser"));
+reporting.dispose();

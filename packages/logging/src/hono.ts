@@ -45,3 +45,8 @@ export function requestLogger(
     });
   };
 }
+
+export {
+  browserErrorReporter,
+  type BrowserErrorReporterOptions,
+} from "./browser-report";

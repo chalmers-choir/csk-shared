@@ -1,6 +1,6 @@
 # @chalmers-choir/logging
 
-Writes a server application's logs to stdout as one JSON object per line, in the format every CSK application shares. The [application contract](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md) says what applications must log and what they must never log. The package runs on Bun and Node.js, not in browsers.
+Writes a server application's logs to stdout as one JSON object per line, in the format every CSK application shares. The [application contract](https://github.com/chalmers-choir/.github/blob/main/docs/application-contract.md) says what applications must log and what they must never log. The server logger runs on Bun and Node.js. The separate browser entry point reports strictly sanitized client exceptions through the application server.
 
 ## Installation
 
@@ -118,6 +118,62 @@ const app = new Hono().use(requestLogger(log));
 Each answered request is logged as `request.completed` with its `method`, `route`, `status` and `durationMs`. `route` is the registered pattern, such as `/api/groups/:id`, because URLs can carry tokens. Successful `/api/health` requests and event streams are not logged.
 
 Everything logged while handling a request carries the same `requestId`. It is also available as `c.var.requestId` and returned in `X-Request-ID`. A request that arrives with that header keeps its ID if it is at most 64 letters, digits, `-` or `_`.
+
+### Browser exceptions
+
+Use the browser-only entry point once at startup, including for sign-in pages:
+
+```typescript
+import { installBrowserErrorReporting } from "@chalmers-choir/logging/browser";
+
+const browserErrors = installBrowserErrorReporting();
+// When your framework catches an unexpected rendering or route error:
+browserErrors.report(error);
+```
+
+The helper listens for uncaught browser errors and unhandled promise rejections. It
+also accepts unexpected errors caught by an error boundary. Call `dispose()` if
+the installation is torn down (for example, during hot reload). Don't report
+expected form/API errors. Custom error subclasses, ordinary browser fetch
+failures, resource load failures without an exception, and aborts are already
+ignored; pass `ignore: (error) => ...` for application-specific expected errors.
+
+Mount the corresponding handler once on the app's Hono API, before a JSON parser
+and at the fixed endpoint shared by all apps. Use the configured external
+origin, not request-supplied host or forwarded headers. If it is not configured,
+the endpoint refuses reports.
+
+```typescript
+import { browserErrorPath } from "@chalmers-choir/logging/browser-contract";
+import { browserErrorReporter } from "@chalmers-choir/logging/hono";
+
+app.post(browserErrorPath, browserErrorReporter({ logger: log, origin }));
+```
+
+This is deliberately not an audit event: anonymous reports are untrusted but
+useful for startup/sign-in failures. Exact same-origin JSON POSTs (and
+same-origin fetch metadata when present) only, with a 1 KiB streamed body limit,
+five-second read timeout, and 60 attempts per server process per minute.
+Malformed reports spend budget but do not emit `browser.error` logs. The browser
+deduplicates identical reports and sends at most six per document per minute,
+without retries. No cookies are sent by default; if a private authenticated
+route is preferred, pass `credentials: "same-origin"` to the browser installer
+and a trusted `principal: (c) => ...` from the application's session context
+to the handler, which enforces six attempts per principal per minute as well.
+The key stays in bounded memory and is never logged. No database, background
+service or public logging token is required.
+
+Search Loki for `msg="browser.error"` (alongside the existing service and version).
+The log has an allowlisted native error `kind`, and optionally an `asset`
+fingerprint, `line` and `column` from a same-origin built JS bundle. The
+`browserAssetId(pathname)` helper can match a fingerprint to a built asset;
+line/column refer to that deployed bundle. Version is the receiving server's
+version, which may differ from an old open browser tab. No message, raw stack,
+URL, query, user identifier, request or form data is sent or logged. Fetch
+is same-origin only, rejects redirects, and sends at most the origin as referrer.
+This will not diagnose every error (e.g. a bundle that never loads or a client
+that cannot contact the server). It does not change ordinary log formatting
+or introduce source-map hosting.
 
 ### Calling another CSK application
 
